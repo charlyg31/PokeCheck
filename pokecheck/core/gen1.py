@@ -270,8 +270,9 @@ def encounter_finding(version, area, species, level, water=False, when=None):
     if p == 0:
         table = data()["wild"][version].get(area, {}).get("water" if water else "grass")
         possible = sorted({f"{sp_name(s)} {lv}" for lv, s in table["slots"]}) if table else []
+        where = "dans l'eau" if water else "dans les herbes"
         return Finding("combat", "encounter_impossible", 3, f"Rencontre impossible : {name}",
-                       f"{name} n'existe pas {'dans l\'eau' if water else 'dans les herbes'} à {area} en version "
+                       f"{name} n'existe pas {where} à {area} en version "
                        f"{VERSIONS[version]}. Possibles : {', '.join(possible) or 'aucune rencontre'}. "
                        "Vérifie la version et le lieu ; sinon, ROM modifiée ou vidéo montée.", when), 0.0
     return Finding("combat", "encounter_ok", 0, f"Rencontre possible : {name}",

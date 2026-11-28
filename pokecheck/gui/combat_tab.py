@@ -71,6 +71,7 @@ class CombatTab(QWidget):
         tabs.addTab(self._build_enc(), "🌿 Rencontres")
         tabs.addTab(self._build_dmg(), "⚔️ Dégâts")
         tabs.addTab(self._build_screen(), "📜 Lu à l'écran")
+        tabs.addTab(self._build_crits(), "📈 Critiques")
         self.tabs = tabs
         root.addWidget(tabs, 2)
         root.addWidget(QLabel("Résultats :"))
@@ -485,9 +486,53 @@ class CombatTab(QWidget):
         self.screen_events, self.screen_report = [], None
         return w
 
+    def _build_crits(self):
+        from PySide6.QtWidgets import QScrollArea
+        w = QWidget()
+        v = QVBoxLayout(w)
+        info = QLabel("Critiques obtenus (trait plein) comparés aux critiques attendus d'après les probabilités "
+                      "du jeu (pointillés), au fil de la run. La zone grise est la marge normale (± 2 écarts-types) : "
+                      "une courbe qui en sort durablement vers le haut à gauche (joueur) ou vers le bas à droite "
+                      "(adversaires) est une chance anormale. Remplie automatiquement par l'analyse vidéo.")
+        info.setWordWrap(True)
+        info.setStyleSheet("color:#666")
+        v.addWidget(info)
+        self.crit_img = QLabel("Lance l'analyse vidéo (lecture de l'écran activée) pour voir la courbe.")
+        self.crit_img.setAlignment(Qt.AlignCenter)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setWidget(self.crit_img)
+        v.addWidget(sc, 1)
+        self.crit_txt = QLabel("")
+        self.crit_txt.setWordWrap(True)
+        v.addWidget(self.crit_txt)
+        self.crit_png = None
+        return w
+
+    def _show_crits(self, rng):
+        from PySide6.QtGui import QPixmap
+        from ..core.rng_track import crit_chart_png, crit_stats
+        if not rng or not rng.crits:
+            return
+        self.crit_png = crit_chart_png(rng.crits)
+        pm = QPixmap()
+        pm.loadFromData(self.crit_png, "PNG")
+        self.crit_img.setPixmap(pm)
+        lines = []
+        for side, who in (("player", "Joueur"), ("enemy", "Adversaires")):
+            st = crit_stats(rng.crits, side)
+            if st["n"]:
+                lines.append(f"<b>{who}</b> : {st['obs']} critique(s) sur {st['n']} coups, {st['exp']:.1f} attendu(s) "
+                             f"(± {st['sd']:.1f}).")
+        self.crit_txt.setText("<br>".join(lines))
+
+    def charts(self):
+        return [("Courbe des coups critiques", self.crit_png)] if self.crit_png else []
+
     def set_screen(self, events, report):
         from ..core.screen_analysis import match_species
         self.screen_events, self.screen_report = events, report
+        self._show_crits(getattr(report, "rng", None))
         self.st.setRowCount(len(report.timeline))
         for r, (t, txt) in enumerate(report.timeline):
             self.st.setItem(r, 0, QTableWidgetItem(fmt_time(t)))

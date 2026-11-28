@@ -108,6 +108,11 @@ registre DIV de la Game Boy, jamais affiché). PokeCheck suit donc deux choses :
   + Défense). Cette relation reproduit exactement les 14 listes publiées de DV possibles par taux de
   rencontre. Des DV hors de cette relation pour un Pokémon capturé sont signalés (« impossibles pour un
   Pokémon sauvage »), automatiquement si la capture est lue à l'écran, ou via le solveur de DV.
+- **La courbe des critiques** : critiques obtenus comparés aux critiques attendus (probabilité exacte de
+  chaque coup, d'après la vitesse de base et les attaques à taux élevé), au fil de la run, pour le joueur
+  (favorables) et pour les adversaires (défavorables), avec la marge normale (± 2 écarts-types). Probabilité
+  exacte (loi de Poisson-binomiale) d'avoir autant de chance ; affichée dans « Combats & DV → Critiques »,
+  dans le rapport HTML et dans `critiques.png` en ligne de commande.
 - **La cohérence statistique** : critiques, précision (touche si aléatoire < précision × 255 / 100), jets de
   dégâts et DV comparés aux probabilités exactes du jeu. Indice de chance global et par tranche de 5 minutes ;
   une run sans aucun passage malchanceux est signalée (signature d'une run recollée à partir des meilleures

@@ -60,7 +60,8 @@ class ReportTab(QWidget):
         p, _ = QFileDialog.getSaveFileName(self, "Enregistrer le rapport", "rapport_pokecheck.html", "HTML (*.html)")
         if p:
             with open(p, "w", encoding="utf-8") as f:
-                f.write(build_html(self.main.all_findings(), self.main.meta(), self.main.video.path))
+                f.write(build_html(self.main.all_findings(), self.main.meta(), self.main.video.path,
+                                   self.main.combat.charts()))
             QMessageBox.information(self, "PokeCheck", "Rapport enregistré.")
 
     def export_json(self):

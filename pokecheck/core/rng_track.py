@@ -16,6 +16,8 @@ presque partout. On calcule un indice de chance global (écart-type) et par tran
 from __future__ import annotations
 
 import math
+
+import numpy as np
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -35,7 +37,17 @@ class RngEvent:
 
 
 @dataclass
+class CritEvent:
+    t: float
+    side: str          # "player" (critique favorable) ou "enemy" (critique défavorable)
+    p: float           # probabilité de critique de ce coup
+    crit: bool
+    label: str
+
+
+@dataclass
 class RngReport:
+    crits: list = field(default_factory=list)
     events: list = field(default_factory=list)
     windows: list = field(default_factory=list)      # (début, fin, z, n)
     z_total: float = 0.0
@@ -76,6 +88,8 @@ def track(hits: list, species_of_nick: dict, stats_obs: dict = None, dv_results:
         # coup critique
         p_crit = g.crit_chance(g.sp(att_sp)["base"][3], mv["high_crit"])
         if 0 < p_crit < 1:
+            rep.crits.append(CritEvent(h.t, "player" if player_turn else "enemy", p_crit, h.crit,
+                                       f"{who} : {name}"))
             if player_turn:
                 ev.append(_bern(h.t, f"{who} : {name} {'critique' if h.crit else 'pas de critique'}",
                                 p_crit, h.crit))
@@ -115,6 +129,8 @@ def track(hits: list, species_of_nick: dict, stats_obs: dict = None, dv_results:
             ev.append(RngEvent(0.0, f"DV de {nick} ≥ " + "/".join(map(str, mins)), 0.5, u < 0.5,
                                (0.5 - u) * math.sqrt(12) * 2))
     ev.sort(key=lambda e: e.t)
+    rep.crits.sort(key=lambda c: c.t)
+    rep.findings.extend(crit_findings(rep.crits))
     if not ev:
         return rep
     rep.z_total = sum(e.z for e in ev) / math.sqrt(len(ev))
@@ -127,6 +143,82 @@ def track(hits: list, species_of_nick: dict, stats_obs: dict = None, dv_results:
         t0 += WINDOW
     _findings(rep)
     return rep
+
+
+def poisson_binomial(ps) -> list:
+    """Distribution exacte du nombre de critiques (probabilités différentes à chaque coup)."""
+    dist = [1.0]
+    for p in ps:
+        new = [0.0] * (len(dist) + 1)
+        for k, v in enumerate(dist):
+            new[k] += v * (1 - p)
+            new[k + 1] += v * p
+        dist = new
+    return dist
+
+
+def crit_stats(crits: list, side: str) -> dict:
+    cs = [c for c in crits if c.side == side]
+    ps = [c.p for c in cs]
+    obs = sum(c.crit for c in cs)
+    dist = poisson_binomial(ps)
+    return {"n": len(cs), "obs": obs, "exp": sum(ps), "sd": math.sqrt(sum(p * (1 - p) for p in ps)),
+            "p_ge": sum(dist[obs:]), "p_le": sum(dist[:obs + 1])}
+
+
+def crit_findings(crits: list) -> list:
+    F = []
+    for side, who, lucky_tail in (("player", "du joueur", "p_ge"), ("enemy", "des adversaires", "p_le")):
+        st = crit_stats(crits, side)
+        if st["n"] == 0:
+            continue
+        F.append(Finding("rng", f"crit_{side}", 0, f"Critiques {who}",
+                         f"{st['obs']} critique(s) sur {st['n']} coups, {st['exp']:.1f} attendu(s) "
+                         f"(± {st['sd']:.1f}). Probabilité d'en avoir {'au moins' if side == 'player' else 'au plus'} "
+                         f"autant : {st[lucky_tail] * 100:.2g} %."))
+        p = st[lucky_tail]
+        if st["n"] >= 15 and p < 0.001:
+            F.append(Finding("rng", f"crit_{side}_lucky", 2 if p < 1e-5 else 1,
+                             "Beaucoup de critiques pour le joueur" if side == "player"
+                             else "Très peu de critiques subis",
+                             f"{st['obs']} critique(s) pour {st['exp']:.1f} attendu(s) sur {st['n']} coups : "
+                             f"{p:.2g} de chance avec un RNG normal (1 run sur {1 / p:,.0f}). ".replace(",", " ") +
+                             "Favorable au runner : à croiser avec les autres indices."))
+    return F
+
+
+def crit_chart_png(crits: list) -> bytes:
+    """Courbes cumulées : critiques obtenus contre attendus (bande ± 2 écarts-types), joueur et adversaires."""
+    import io
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.6), dpi=110)
+    for ax, side, title, col in ((axes[0], "player", "Critiques du joueur (favorables)", "#2e7d32"),
+                                 (axes[1], "enemy", "Critiques subis (défavorables)", "#c62828")):
+        cs = [c for c in crits if c.side == side]
+        if not cs:
+            ax.text(0.5, 0.5, "Aucun coup lu", ha="center", va="center", transform=ax.transAxes)
+            ax.set_title(title, fontsize=10)
+            continue
+        t = [c.t / 60 for c in cs]
+        exp = np.cumsum([c.p for c in cs])
+        var = np.cumsum([c.p * (1 - c.p) for c in cs])
+        obs = np.cumsum([1 if c.crit else 0 for c in cs])
+        ax.fill_between(t, np.maximum(0, exp - 2 * np.sqrt(var)), exp + 2 * np.sqrt(var), color="#9e9e9e",
+                        alpha=0.25, label="Zone normale (± 2 σ)")
+        ax.plot(t, exp, "--", color="#616161", lw=1.2, label="Attendu")
+        ax.step(t, obs, where="post", color=col, lw=2, label="Obtenu")
+        ax.set_title(title, fontsize=10)
+        ax.set_xlabel("minutes")
+        ax.set_ylabel("critiques cumulés")
+        ax.grid(alpha=0.3)
+        ax.legend(fontsize=7, loc="upper left")
+    fig.tight_layout()
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png")
+    plt.close(fig)
+    return buf.getvalue()
 
 
 def _findings(rep: RngReport):

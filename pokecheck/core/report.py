@@ -61,7 +61,7 @@ img{border-radius:4px;max-width:100%} .imgs{display:flex;gap:6px}
 """
 
 
-def build_html(findings: list, meta: dict, video_path: str = None) -> str:
+def build_html(findings: list, meta: dict, video_path: str = None, charts=None) -> str:
     score, label = suspicion_score(findings)
     cap = cv2.VideoCapture(video_path) if video_path else None
     rows = []
@@ -84,6 +84,8 @@ def build_html(findings: list, meta: dict, video_path: str = None) -> str:
             f"<td><b>{html.escape(f.title)}</b><br>{html.escape(f.detail)}{imgs}</td></tr>")
     if cap is not None:
         cap.release()
+    charts_html = "".join("<h2>" + html.escape(tt) + '</h2><img src="data:image/png;base64,' +
+                          base64.b64encode(png).decode() + '">' for tt, png in (charts or []))
     meta_rows = "".join(f"<tr><th>{html.escape(str(k))}</th><td>{html.escape(str(v))}</td></tr>"
                         for k, v in meta.items())
     return f"""<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">
@@ -94,6 +96,7 @@ Indice de suspicion sur 100 — {len(findings)} élément(s) relevé(s)</div></d
 <div class="warn">Ce rapport ne prouve rien à lui seul : il liste les moments et les éléments à vérifier
 à la main. Une run peut être parfaitement légitime avec plusieurs indices faibles.</div>
 <h2>Informations</h2><table>{meta_rows}</table>
+{charts_html}
 <h2>Éléments relevés</h2>
 <table><tr><th>Gravité</th><th>Source</th><th>Moment</th><th>Détail</th></tr>{''.join(rows) or '<tr><td colspan=4>Aucun</td></tr>'}</table>
 </body></html>"""

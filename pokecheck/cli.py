@@ -107,6 +107,7 @@ def main(argv=None):
                 print("  timer illisible :", e)
 
         journal = []
+        charts = []
         if regions.game and not a.no_screen:
             print("Lecture de l'écran du jeu…")
             rect = gbscreen.refine_rect(path, regions.game)
@@ -116,6 +117,12 @@ def main(argv=None):
             rep = analyze_events(ev, ("yellow",) if a.version == "y" else ("red", "blue"), res.duration, smp, path, rect)
             findings += rep.findings
             journal = rep.timeline
+            if rep.rng is not None and rep.rng.crits:
+                from .core.rng_track import crit_chart_png
+                png = crit_chart_png(rep.rng.crits)
+                charts.append(("Courbe des coups critiques", png))
+                with open(os.path.join(a.out, "critiques.png"), "wb") as f:
+                    f.write(png)
 
         if regions.game and (not a.no_reuse or a.other):
             print("Recherche de passages copiés…")
@@ -137,7 +144,7 @@ def main(argv=None):
                 print("  historique indisponible :", e)
 
         with open(os.path.join(a.out, "rapport.html"), "w", encoding="utf-8") as f:
-            f.write(build_html(findings, meta, path))
+            f.write(build_html(findings, meta, path, charts))
         with open(os.path.join(a.out, "rapport.json"), "w", encoding="utf-8") as f:
             f.write(build_json(findings, meta))
         if journal:
