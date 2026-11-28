@@ -9,7 +9,7 @@ from .. import __version__
 from . import gbscreen, timer_ocr
 from .compare import fingerprint, find_reuse, reuse_findings
 from .framing import find_game_rect
-from .models import Regions, fmt_time
+from .models import Finding, Regions, fmt_time
 from .report import suspicion_score
 from .screen_analysis import analyze_events
 from .video import VideoAnalyzer, auto_detect_regions
@@ -49,7 +49,38 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
             findings += timer_ocr.analyze_readings(reads, claimed=claimed)
         except Exception as e:
             out["timer_error"] = str(e)
+    screen_ok = True
     if screen and regions.game:
+        # plusieurs cadrages possibles : on garde celui où l'on lit vraiment du texte
+        cands = [tuple(regions.game)]
+        if auto is None:
+            auto = auto_detect_regions(path)
+        if auto.game:
+            alt = gbscreen.refine_rect(path, auto.game)
+            if alt and tuple(alt) != tuple(regions.game):
+                cands.append(tuple(alt))
+        scored = [(gbscreen.readability(path, c), c) for c in cands]
+        (chars, frac, scale), best = max(scored, key=lambda x: (x[0][1], x[0][0]))
+        regions.game = best
+        out["regions"] = regions.to_dict()
+        out["screen_status"] = {"ok": frac >= 0.02, "text_frames": round(frac, 3), "scale": round(scale, 2)}
+        if frac < 0.02:
+            screen_ok = False
+            if scale < 2.2:
+                why = (f"l'écran de jeu ne fait que {best[2]} x {best[3]} pixels dans la vidéo (x{scale:.1f}) : avec la "
+                       "compression, le texte du jeu est trop flou pour être lu")
+            else:
+                why = ("aucun texte du jeu reconnu : cadrage incertain, palette de couleurs inhabituelle ou jeu "
+                       "différent (ROM hack, autre version)")
+            out["screen_status"]["reason"] = why
+            findings.append(Finding("écran", "screen_unreadable", 0, "Lecture de l'écran impossible",
+                                    f"Analyse partielle : {why}. Rencontres, combats, DV et RNG n'ont pas pu être "
+                                    "vérifiés pour cette run."))
+        elif scale < 2.5:
+            findings.append(Finding("écran", "screen_small", 0, "Écran de jeu petit dans la vidéo",
+                                    f"x{scale:.1f} pixel vidéo par pixel Game Boy : une partie du texte peut ne pas "
+                                    "être lue."))
+    if screen and regions.game and screen_ok:
         smp = []
         ev = gbscreen.scan_video(path, regions.game, progress=lambda p, m: progress(0.6 + 0.25 * p, m), samples=smp)
         rep = analyze_events(ev, versions, res.duration, smp, path, regions.game)

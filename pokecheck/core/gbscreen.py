@@ -312,6 +312,27 @@ def refine_rect(path: str, rect, samples: int = 60, progress=None):
     return to_rect(best)
 
 
+def readability(path: str, rect, samples: int = 160):
+    """Lisibilité de l'écran : (caractères reconnus par image en moyenne, part des images avec du texte,
+    pixels vidéo par pixel Game Boy)."""
+    cap = cv2.VideoCapture(path)
+    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+    chars, with_text = [], 0
+    for i in np.linspace(n * 0.01, max(1, n * 0.99 - 1), samples).astype(int):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(i))
+        ok, f = cap.read()
+        if not ok:
+            continue
+        sc = read_screen(to_gb(f, rect))
+        k = sum(ch not in " ?" for row in sc.grid for ch in row)
+        chars.append(k)
+        with_text += k >= 12
+    cap.release()
+    if not chars:
+        return 0.0, 0.0, rect[2] / 160
+    return float(np.mean(chars)), with_text / len(chars), rect[2] / 160
+
+
 # --------------------------------------------------------------------------
 # Balayage d'une vidéo
 # --------------------------------------------------------------------------

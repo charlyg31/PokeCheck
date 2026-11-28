@@ -37,12 +37,14 @@ def video_url(run: dict):
     return None
 
 
-def discover_runs(client: SrcClient, scope: str = "classement", game_filter: str = "", cat_filter: str = ""):
+def discover_runs(client: SrcClient, scope: str = "classement", game_filter: str = "", cat_filter: str = "",
+                  include_hacks: bool = False):
     """Liste les runs Gen 1 vérifiées (complètes, avec vidéo) de speedrun.com."""
     games, url, params = [], "/games", {"name": "pokemon", "max": 200}
     while url:
         d = client._get(url, params)
-        games += [g for g in d.get("data", []) if is_gen1((g.get("names") or {}).get("international", ""))]
+        games += [g for g in d.get("data", [])
+                  if is_gen1((g.get("names") or {}).get("international", ""), include_hacks)]
         nxt = [l["uri"] for l in (d.get("pagination") or {}).get("links", []) if l.get("rel") == "next"]
         url, params = (nxt[0], None) if nxt else (None, None)
     if game_filter:
@@ -95,7 +97,7 @@ def discover_runs(client: SrcClient, scope: str = "classement", game_filter: str
     return selected
 
 
-def analyze_one(run: dict, out_dir: str, history_cache: dict, max_height: int = 720) -> dict:
+def analyze_one(run: dict, out_dir: str, history_cache: dict, max_height: int = 1080) -> dict:
     from .core.download import download_video
     from .core.pipeline import analyze_full
     result = {"run": run, "status": "ok", "analyzed_at": datetime.now().isoformat(timespec="seconds"),
@@ -151,7 +153,9 @@ def main(argv=None):
     ap.add_argument("--categorie", default="", help="filtre sur la catégorie (ex. Glitchless)")
     ap.add_argument("--limite", type=int, default=0, help="nombre maximum de runs analysées ce lancement")
     ap.add_argument("--reessayer", action="store_true", help="refait aussi les runs en erreur")
-    ap.add_argument("--hauteur", type=int, default=720, help="résolution de téléchargement (défaut 720)")
+    ap.add_argument("--hauteur", type=int, default=1080, help="résolution de téléchargement (défaut 1080)")
+    ap.add_argument("--hacks", action="store_true", help="inclure les ROM hacks (Red ++…) : leurs données de jeu "
+                                                       "diffèrent, la lecture des règles du jeu y est peu fiable")
     ap.add_argument("--site", action="store_true", help="génère le site à la fin")
     a = ap.parse_args(argv)
 
@@ -159,7 +163,7 @@ def main(argv=None):
     os.makedirs(res_dir, exist_ok=True)
     client = SrcClient()
     log("Récupération des runs sur speedrun.com…")
-    runs = discover_runs(client, a.portee, a.jeu, a.categorie)
+    runs = discover_runs(client, a.portee, a.jeu, a.categorie, a.hacks)
     runs = [r for r in runs if r.get("video")]
     if a.top:
         runs = [r for r in runs if r.get("rank", 99999) <= a.top]

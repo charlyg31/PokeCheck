@@ -13,7 +13,7 @@ FAKE = [
      "weblink": "https://www.speedrun.com/y", "video": "https://www.twitch.tv/videos/123", "version": "redblue", "rank": 2},
 ]
 VIDEOS = {"https://youtu.be/AAAA": "tests/intro_b.mp4", "https://www.twitch.tv/videos/123": "tests/gb_run.mp4"}
-batch.discover_runs = lambda client, scope, g, c: [dict(r) for r in FAKE]
+batch.discover_runs = lambda client, *a: [dict(r) for r in FAKE]
 def fake_dl(url, folder, progress=None, max_height=720):
     dst = os.path.join(folder, "v.mp4"); shutil.copy(VIDEOS[url], dst); return dst
 download.download_video = fake_dl

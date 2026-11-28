@@ -12,8 +12,16 @@ from .src_api import SrcClient, player_name
 GEN1_RE = re.compile(r"pok[eé]mon\s+(red|blue|yellow|green|rouge|bleu|jaune|vert|rgb|r/b|red/blue)", re.I)
 
 
-def is_gen1(game_name: str) -> bool:
-    return bool(GEN1_RE.search(game_name or ""))
+# Jeux officiels Gen 1 sur speedrun.com (les ROM hacks comme « Pokémon Red ++ » ont d'autres données de jeu)
+OFFICIAL = re.compile(r"^pok[eé]mon (red/blue|red|blue|yellow|green|red/green|rouge/bleu|jaune|vert)"
+                      r"( category extensions| \(jp\)| japanese)?$", re.I)
+
+
+def is_gen1(game_name: str, include_hacks: bool = False) -> bool:
+    name = (game_name or "").strip()
+    if include_hacks:
+        return bool(GEN1_RE.search(name))
+    return bool(OFFICIAL.match(name))
 
 
 def _d(s: Optional[str]) -> Optional[date]:
@@ -152,6 +160,8 @@ def analyze_runner(name: str, gen1_only: bool = True, client: Optional[SrcClient
 def _analyze_group(g: Group, res: HistoryResult):
     F = g.findings
     lab = g.label
+    size = len(g.board)                       # joueurs classés (20 = « 20 ou plus »)
+    big = size >= 10                          # dans un petit classement, être dans le top 3 ne veut rien dire
     rejected = [r for r in g.runs if r.status == "rejected"]
     if rejected:
         F.append(Finding("historique", "rejected", 1, f"Runs refusées — {lab}",
@@ -169,8 +179,8 @@ def _analyze_group(g: Group, res: HistoryResult):
         days = (b.date - a.date).days if a.date and b.date else None
         near_top = g.wr_time and b.time_s <= g.wr_time * 1.03
         thr = 0.02 if near_top else 0.05
-        if gain >= thr and g.wr_time and b.time_s <= g.wr_time * 1.10:
-            sev = 2 if (near_top and gain >= 0.03) else 1
+        if gain >= thr and g.wr_time and b.time_s <= g.wr_time * 1.10 and big:
+            sev = 2 if (near_top and gain >= 0.03 and size >= 20) else 1
             F.append(Finding("historique", "pb_jump", sev, f"Gros saut de PB — {lab}",
                              f"{fmt_time(a.time_s)} → {fmt_time(b.time_s)} (−{gain * 100:.1f} %)"
                              + (f" en {days} jours" if days is not None else "") +
@@ -178,16 +188,16 @@ def _analyze_group(g: Group, res: HistoryResult):
 
     # montée rapide au sommet
     first = next((r.date for r in g.runs if r.date), None)
-    if g.rank and g.rank <= 3 and first and g.pbs and g.pbs[-1].date:
+    if g.rank and g.rank <= 3 and first and g.pbs and g.pbs[-1].date and big:
         days = (g.pbs[-1].date - first).days
         if days < 180:
-            F.append(Finding("historique", "fast_rise", 2 if days < 90 else 1,
+            F.append(Finding("historique", "fast_rise", 2 if (days < 90 and size >= 20) else 1,
                              f"Top {g.rank} très rapide — {lab}",
                              f"Top {g.rank} atteint {days} jours après sa première run soumise dans cette "
                              "catégorie."))
 
     # écart avec le n°2
-    if g.rank == 1 and g.second_time and g.wr_time:
+    if g.rank == 1 and g.second_time and g.wr_time and big:
         gap = (g.second_time - g.wr_time) / g.second_time
         if gap > 0.01:
             F.append(Finding("historique", "wr_gap", 2 if gap > 0.03 else 1, f"Record très en avance — {lab}",
@@ -196,7 +206,7 @@ def _analyze_group(g: Group, res: HistoryResult):
 
 
 def _analyze_global(res: HistoryResult):
-    tops = [g for g in res.groups if g.rank and g.rank <= 3]
+    tops = [g for g in res.groups if g.rank and g.rank <= 3 and len(g.board) >= 10]
     if len(tops) >= 3:
         dates = [d for g in tops for d in [next((r.date for r in g.runs if r.date), None)] if d]
         span = (max(dates) - min(dates)).days if len(dates) >= 2 else 0

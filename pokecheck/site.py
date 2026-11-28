@@ -431,8 +431,10 @@ def build_site(folder: str = "pokecheck_resultats", top: int = 100):
             else:
                 pts = _points(res)
                 n2 = sum(1 for p in pts if p["severity"] >= 2)
+                partial = (a.get("screen_status") or {}).get("ok") is False
                 status = (f'<span class="chip a">{n2} moment{"s" if n2 > 1 else ""} à voir</span>' if n2
-                          else '<span class="chip ok">Rien à signaler</span>')
+                          else ('<span class="chip wait" title="L\'écran du jeu n\'a pas pu être lu">Analyse partielle</span>'
+                                if partial else '<span class="chip ok">Rien à signaler</span>'))
                 bar = svg_barcode(a.get("duration"), a.get("timeline") or [], pts)
             href = f'runs/{r["id"]}.html' if res else (r.get("weblink") or "#")
             rows.append(f'<tr data-href="{E(href)}" data-q="{E(" ".join(r["players"]).lower())}">'
@@ -492,6 +494,11 @@ def _run_page(res):
                      f'<p class="sub">{E(res.get("error", ""))}</p></section>', 1)
     body = [hero]
     dur = a.get("duration") or 0
+    ss = a.get("screen_status") or {}
+    if ss.get("ok") is False:
+        body.append(f'<div class="warn"><b>Analyse partielle.</b> L\'écran du jeu n\'a pas pu être lu : '
+                    f'{E(ss.get("reason", ""))}. Seules la vidéo (coupures, overlay, passages copiés) et l\'historique '
+                    f'du runner ont été analysés.</div>')
     body.append(f'<section class="blk"><h2>La run, minute par minute</h2><p class="sub">Tout ce que PokeCheck a lu à '
                 f'l\'écran. Survole un carré pour le détail ; clique un losange pour ouvrir la vidéo à ce moment.</p>'
                 f'<div class="panel wide">{svg_timeline(dur, timeline, pts, video)}</div></section>')

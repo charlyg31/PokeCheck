@@ -25,7 +25,11 @@ télécharge la vidéo (720p par défaut) dans un dossier temporaire, cadre l'é
 l'analyse (vidéo, audio, écran du jeu, combats, DV, RNG, critiques, passages copiés, historique du runner),
 écrit `pokecheck_resultats/resultats/<id>.json`, puis supprime la vidéo. On peut l'arrêter et le relancer :
 `--nouvelles` reprend où il s'était arrêté (`--reessayer` refait les runs en erreur).
-Options : `--jeu Yellow`, `--categorie Glitchless`, `--top 100` (défaut ; 0 = tous), `--limite 20`, `--hauteur 1080`.
+Options : `--jeu Yellow`, `--categorie Glitchless`, `--top 100` (défaut ; 0 = tous), `--limite 20`, `--hauteur 1080`
+(défaut), `--hacks` pour inclure les ROM hacks (exclues par défaut : leurs données de jeu diffèrent).
+
+Si l'écran du jeu n'a pas pu être lu (cadrage incertain, écran trop petit, jeu différent), la run est marquée
+« Analyse partielle » avec la raison, au lieu de « Rien à signaler ».
 
 Le site (`pokecheck_resultats/site/index.html`) est statique : il se met sur n'importe quel hébergement
 (GitHub Pages, serveur web…). Aux couleurs de la Game Boy : un onglet par catégorie, le classement trié par
