@@ -123,11 +123,17 @@ def analyze_one(run: dict, out_dir: str, history_cache: dict, max_height: int = 
             try:
                 h = analyze_runner(name, True)
                 history_cache[name] = [f.to_dict() for f in h.findings]
+                history_cache[name + "#groups"] = [
+                    {"label": gr.label, "rank": gr.rank, "wr": gr.wr_time,
+                     "pbs": [[p.date.isoformat() if p.date else None, p.time_s] for p in gr.pbs],
+                     "runs": [[x.date.isoformat() if x.date else None, x.time_s, x.status] for x in gr.runs]}
+                    for gr in h.groups]
             except Exception as e:
                 history_cache[name] = [{"source": "historique", "kind": "error", "severity": 0,
                                         "severity_label": "Info", "title": "Historique indisponible",
                                         "detail": str(e), "time_s": None, "end_s": None}]
         result.setdefault("history", {})[name] = history_cache[name]
+        result.setdefault("history_groups", {})[name] = history_cache.get(name + "#groups", [])
     return result
 
 
@@ -140,7 +146,7 @@ def main(argv=None):
     ap.add_argument("--dossier", default="pokecheck_resultats")
     ap.add_argument("--portee", choices=["classement", "toutes"], default="classement",
                     help="classement = record personnel actuel de chaque joueur ; toutes = toutes les runs vérifiées")
-    ap.add_argument("--top", type=int, default=0, help="seulement les N premiers de chaque classement")
+    ap.add_argument("--top", type=int, default=100, help="seulement les N premiers de chaque classement (défaut 100, 0 = tous)")
     ap.add_argument("--jeu", default="", help="filtre sur le nom du jeu (ex. Yellow)")
     ap.add_argument("--categorie", default="", help="filtre sur la catégorie (ex. Glitchless)")
     ap.add_argument("--limite", type=int, default=0, help="nombre maximum de runs analysées ce lancement")

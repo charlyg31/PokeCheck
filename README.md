@@ -25,11 +25,14 @@ télécharge la vidéo (720p par défaut) dans un dossier temporaire, cadre l'é
 l'analyse (vidéo, audio, écran du jeu, combats, DV, RNG, critiques, passages copiés, historique du runner),
 écrit `pokecheck_resultats/resultats/<id>.json`, puis supprime la vidéo. On peut l'arrêter et le relancer :
 `--nouvelles` reprend où il s'était arrêté (`--reessayer` refait les runs en erreur).
-Options : `--jeu Yellow`, `--categorie Glitchless`, `--top 10`, `--limite 20`, `--hauteur 1080`.
+Options : `--jeu Yellow`, `--categorie Glitchless`, `--top 100` (défaut ; 0 = tous), `--limite 20`, `--hauteur 1080`.
 
 Le site (`pokecheck_resultats/site/index.html`) est statique : il se met sur n'importe quel hébergement
-(GitHub Pages, serveur web…). Il reste volontairement neutre : pas de note de suspicion, seulement des
-« points à vérifier » horodatés (liens directs vers le moment de la vidéo), avec une page de méthode.
+(GitHub Pages, serveur web…). Aux couleurs de la Game Boy : un onglet par catégorie, le classement trié par
+temps comme le top 100 de speedrun.com (médailles, recherche, mini-frise de chaque run), et un clic sur une run
+ouvre sa page : écran-titre façon Game Boy, frise minute par minute, moments à regarder (liens directs vers la
+vidéo), chance par tranche de 5 minutes, courbes des critiques, DV, progression des records du runner, journal
+de lecture. Graphiques en SVG. Présentation neutre : pas de note de suspicion.
 
 Comptez environ 25 à 40 minutes d'analyse par run d'1 h 45 sur un processeur récent.
 
@@ -191,4 +194,5 @@ Les polices viennent de pret/pokered (`gen1_font.png`) et einstein95/pokered-fr 
 `python tests/make_gb_run.py [--fr]` + `python tests/test_screen.py` la lecture de l'écran du jeu,
 `python tests/test_dsum.py` et `python tests/test_dsum_video.py` le suivi du DSum (simulateur de `Random_`),
 `python tests/make_legit_hard.py` + `python tests/run_legit.py` l'absence de faux positifs,
-`python tests/test_wild_dvs.py` la corrélation des DV sauvages.
+`python tests/test_wild_dvs.py` la corrélation des DV sauvages, `python tests/make_demo_site.py` génère un site de
+démonstration.

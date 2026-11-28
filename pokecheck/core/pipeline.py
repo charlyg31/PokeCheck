@@ -61,6 +61,9 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
             out["crits"] = [[c.t, c.side, c.p, c.crit, c.label] for c in rep.rng.crits]
             out["rng"]["crit_player"] = crit_stats(rep.rng.crits, "player")
             out["rng"]["crit_enemy"] = crit_stats(rep.rng.crits, "enemy")
+        out["dv"] = {nick: {"species": sp, "per_stat": {k: [int(x) for x in v] for k, v in r.per_stat.items()},
+                            "n": int(len(r.candidates)), "possible": bool(r.possible)}
+                     for nick, (sp, r, _o) in rep.dv.items()}
         if rep.rng is not None:
             out["rng"]["luck_z"] = rep.rng.z_total
             out["rng"]["windows"] = rep.rng.windows
