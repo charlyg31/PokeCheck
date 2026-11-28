@@ -12,6 +12,25 @@ d'être vérifiés à la main, avec un indice de suspicion sur 100 et un rapport
 
 Linux / macOS : `./lancer.sh`
 
+## Mode ligne de commande (serveur sans écran)
+
+```
+./lancer.sh --cli "https://youtu.be/xxxx"
+./lancer.sh --cli run.mp4 --game 720,0,1200,1080 --timer 370,470,250,90 --timer-cp 95=1:02.35 \
+            --overlay 10,10,200,60 --version rb --claimed 1:43:40 --runner SlNNED --out rapport/
+```
+
+Produit `rapport.html`, `rapport.json` et `lu_a_l_ecran.txt` dans le dossier de sortie. Un lien est
+téléchargé dans un dossier temporaire supprimé à la fin (sauf `--keep-video`). `--help` liste les options.
+
+Conseils de réglage :
+- `--timer` : seulement le grand chiffre du timer LiveSplit, et un `--timer-cp` (moment de la vidéo =
+  valeur affichée) pour activer la lecture automatique ;
+- `--overlay` : un logo, un texte ou un cadre **bien contrasté** qui ne bouge jamais ; une zone sombre et
+  unie est refusée (« trop peu contrastée ») ;
+- si un même indice revient des centaines de fois, l'outil le met en « Info » et l'indique : c'est un
+  réglage de zone, pas la run.
+
 ## Ce que l'outil analyse
 
 ### 🎞️ Vidéo

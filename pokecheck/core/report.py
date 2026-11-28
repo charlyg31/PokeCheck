@@ -14,9 +14,15 @@ WEIGHTS = {0: 0.0, 1: 0.05, 2: 0.18, 3: 0.40}
 
 
 def suspicion_score(findings: list) -> tuple:
-    p = 1.0
+    """Au plus 3 indices comptés par type : 100 répétitions d'un même signal ne valent pas 100 preuves."""
+    from collections import defaultdict
+    by = defaultdict(list)
     for f in findings:
-        p *= 1 - WEIGHTS.get(f.severity, 0)
+        by[f.kind].append(f.severity)
+    p = 1.0
+    for sevs in by.values():
+        for sv in sorted(sevs, reverse=True)[:3]:
+            p *= 1 - WEIGHTS.get(sv, 0)
     score = round(100 * (1 - p))
     if score < 20:
         label = "Rien de notable"
@@ -59,9 +65,12 @@ def build_html(findings: list, meta: dict, video_path: str = None) -> str:
     score, label = suspicion_score(findings)
     cap = cv2.VideoCapture(video_path) if video_path else None
     rows = []
+    thumbs_left = 40          # captures limitées pour garder un rapport léger
     for f in sorted(findings, key=lambda x: (-x.severity, x.time_s if x.time_s is not None else 0)):
         imgs = ""
-        if cap is not None and cap.isOpened() and f.time_s is not None and f.severity >= 2 and f.source in ("vidéo", "audio", "timer"):
+        if cap is not None and cap.isOpened() and f.time_s is not None and f.severity >= 2 and thumbs_left > 0 \
+                and f.source in ("vidéo", "audio", "timer", "écran"):
+            thumbs_left -= 1
             a = _thumb(cap, f.time_s - 0.2)
             b = _thumb(cap, (f.end_s if f.end_s and f.end_s - f.time_s < 3 else f.time_s) + 0.2)
             if a or b:

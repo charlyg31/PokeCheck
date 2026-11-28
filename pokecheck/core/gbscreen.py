@@ -103,8 +103,13 @@ class Screen:
 
 
 def to_gb(frame_bgr, rect) -> np.ndarray:
+    H, W = frame_bgr.shape[:2]
     x, y, w, h = [int(v) for v in rect]
-    g = cv2.cvtColor(frame_bgr[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY)
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(W, x + w), min(H, y + h)
+    if x1 - x0 < 16 or y1 - y0 < 16:
+        return np.full((144, 160), 255, np.uint8)
+    g = cv2.cvtColor(frame_bgr[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
     return cv2.resize(g, (160, 144), interpolation=cv2.INTER_AREA)
 
 
@@ -251,9 +256,14 @@ def refine_rect(path: str, rect, samples: int = 60, progress=None):
     cap.release()
     cache = {}
 
+    FH, FW = frames[0].shape[:2] if frames else (0, 0)
+
     def score(r):
         if r in cache:
             return cache[r]
+        if r[0] < 0 or r[1] < 0 or r[0] + r[2] > FW or r[1] + r[3] > FH:
+            cache[r] = -1.0       # hors de l'image
+            return -1.0
         s = 0.0
         for f in frames:
             sc = read_screen(to_gb(f, r))

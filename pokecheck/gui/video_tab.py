@@ -18,6 +18,7 @@ from ..core.video import VideoAnalyzer, auto_detect_regions
 from ..core.checkpoints import Checkpoint, analyze_checkpoints
 from ..core.compare import fingerprint, find_reuse, reuse_findings
 from ..core import timer_ocr, gbscreen
+from ..core.download import download_video
 from ..core.screen_analysis import analyze_events
 from .common import Worker, FindingsTable
 from .frame_view import FrameView
@@ -25,31 +26,6 @@ from .frame_view import FrameView
 CATEGORIES = ["Any% Glitchless", "Any% Glitchless (Classic)", "Any% No Save Corruption", "Any%",
               "Any% No Out of Bounds", "Catch 'Em All", "151", "Any% Glitchless No Its/Ms",
               "Low% / Any% Glitchless Low", "Autre catégorie"]
-
-
-def download_video(url: str, folder: str, progress=None):
-    try:
-        import yt_dlp
-    except ImportError as e:
-        raise RuntimeError("yt-dlp n'est pas installé (pip install yt-dlp)") from e
-    from ..core.audio import ffmpeg_exe
-    progress = progress or (lambda p, m: None)
-
-    def hook(d):
-        if d.get("status") == "downloading":
-            tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-            progress(d.get("downloaded_bytes", 0) / tot if tot else 0, "Téléchargement…")
-    opts = {"outtmpl": os.path.join(folder, "%(title).80s [%(id)s].%(ext)s"),
-            "format": "bv*[height<=1080]+ba/b[height<=1080]/b", "merge_output_format": "mp4",
-            "ffmpeg_location": ffmpeg_exe(), "progress_hooks": [hook], "quiet": True, "noprogress": True}
-    with yt_dlp.YoutubeDL(opts) as y:
-        info = y.extract_info(url, download=True)
-        path = y.prepare_filename(info)
-    base = os.path.splitext(path)[0]
-    for ext in (".mp4", ".mkv", ".webm", os.path.splitext(path)[1]):
-        if os.path.exists(base + ext):
-            return base + ext
-    return path
 
 
 class VideoTab(QWidget):

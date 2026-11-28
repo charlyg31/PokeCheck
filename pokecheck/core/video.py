@@ -210,6 +210,30 @@ class VideoResult:
     cancelled: bool = False
 
 
+def limit_flood(findings: list, duration: float) -> list:
+    """Si un même type d'indice revient sans arrêt, c'est un problème de réglage, pas de la run."""
+    from collections import defaultdict
+    by = defaultdict(list)
+    for f in findings:
+        by[f.kind].append(f)
+    limit = max(8, int(duration / 3600 * 12))
+    out = []
+    for kind, lst in by.items():
+        strong = [f for f in lst if f.severity >= 1]
+        if len(strong) > limit:
+            for f in lst:
+                f.severity = 0
+            out.extend(lst[:10])
+            out.append(Finding("vidéo", "flood", 1, f"Indice « {lst[0].title} » beaucoup trop fréquent",
+                               f"{len(lst)} occurrences ({len(lst) / max(duration / 3600, 1e-6):.0f} par heure). Une "
+                               "vraie run truquée n'en a que quelques-unes : c'est presque sûrement une zone mal "
+                               "réglée ou une vidéo très compressée. Ces indices ont été mis en « Info » ; corrige "
+                               "les zones et relance l'analyse."))
+        else:
+            out.extend(lst)
+    return out
+
+
 class VideoAnalyzer:
     def __init__(self, path: str, regions: Regions, analyze_audio: bool = True):
         self.path = path
@@ -291,6 +315,9 @@ class VideoAnalyzer:
                 ov_sharp[k].append(float(cv2.Laplacian(c, cv2.CV_32F).var()))
                 if st["ref"] is None:
                     st["ref"] = c
+                    gx = cv2.Sobel(c, cv2.CV_32F, 1, 0)
+                    gy = cv2.Sobel(c, cv2.CV_32F, 0, 1)
+                    st["texture"] = float(np.mean(np.hypot(gx, gy)))
                     ov_dx[k].append(0.0); ov_dy[k].append(0.0); ov_resp[k].append(1.0)
                     ov_diff[k].append(0.0)
                     continue
@@ -325,6 +352,7 @@ class VideoAnalyzer:
             "overlay_dx": [np.array(a) for a in ov_dx], "overlay_dy": [np.array(a) for a in ov_dy],
             "overlay_resp": [np.array(a) for a in ov_resp], "overlay_sharp": [np.array(a) for a in ov_sharp],
             "overlay_diff": [np.array(a) for a in ov_diff],
+            "overlay_texture": [st.get("texture", 0.0) for st in ov_state],
         })
         if n < 10:
             res.findings.append(Finding("vidéo", "too_short", 0, "Vidéo trop courte ou illisible"))
@@ -351,6 +379,7 @@ class VideoAnalyzer:
                 res.findings.append(Finding("audio", "audio_error", 0, "Analyse audio impossible", str(e)))
 
         self._coincidences(res, has)
+        res.findings = limit_flood(res.findings, res.duration)
         res.findings.sort(key=lambda f: (-f.severity, f.time_s if f.time_s is not None else -1))
         progress(1.0, "Terminé")
         return res
@@ -389,30 +418,37 @@ class VideoAnalyzer:
                                  "(souvent dû au stream/encodage)."))
 
         # --- images dupliquées / gelées ------------------------------------
-        dup = m["full"] < 0.15
-        dup[0] = False
         live = has["webcam"] or has["timer"]   # sans webcam ni timer, un écran fixe est normal
-        frozen = segments(dup, min_len=int(fps * 0.5))
+        dup = m["full"] < 0.15
+        if has["timer"]:
+            dup &= m["timer"] < 0.05           # un timer qui tourne n'est pas figé
+        if has["webcam"]:
+            dup &= m["webcam"] < 0.3
+        dup[0] = False
+        frozen = [(a, b) for a, b in segments(dup, min_len=int(fps * 0.5))
+                  if t[a] > 5 and t[min(b, n - 1)] < res.duration - 5]
         if live:
-            for s, e in frozen:
-                dur = (e - s) / fps
+            for s_, e in frozen:
+                dur = (e - s_) / fps
                 F.append(Finding("vidéo", "freeze", 2 if dur >= 2 else 1, "Image totalement figée",
-                                 f"L'image entière (webcam et timer compris) ne bouge plus pendant {dur:.1f} s. "
-                                 "Un gel peut masquer un raccord.",
-                                 float(t[s]), float(t[min(e, n - 1)])))
-                ev.append((float(t[s]), "freeze", dur))
+                                 f"L'image entière, timer et webcam compris, ne bouge plus pendant {dur:.1f} s "
+                                 "alors que le timer devrait tourner. Un gel peut masquer un raccord.",
+                                 float(t[s_]), float(t[min(e, n - 1)])))
+                ev.append((float(t[s_]), "freeze", dur))
         elif frozen:
             F.append(Finding("vidéo", "freeze_info", 0, "Passages où l'image entière est fixe",
                              f"{len(frozen)} passage(s). Sans zone webcam ni timer, c'est normal (menus, textes) ; "
                              "définis ces zones pour que les gels soient vérifiés."))
 
         # --- pics webcam / jeu / timer ---------------------------------------
-        for name in ("webcam", "game", "timer"):
+        # le timer n'est plus utilisé ici : ses chiffres qui défilent créent des « sauts » à chaque seconde ;
+        # les vrais sauts du timer sont trouvés par la lecture automatique (timer_ocr)
+        for name in ("webcam", "game"):
             if not has[name]:
                 continue
             x = m[name]
             z = robust_z(x, block, floor=0.4)
-            thr_abs = {"webcam": 5.0, "game": 8.0, "timer": 6.0}[name]
+            thr_abs = {"webcam": 5.0, "game": 8.0}[name]
             idx = np.where((z > 9) & (x > thr_abs))[0]
             for k in idx:
                 ev.append((float(t[k]), name, float(z[k])))
@@ -440,33 +476,41 @@ class VideoAnalyzer:
             dx, dy, resp = m["overlay_dx"][k], m["overlay_dy"][k], m["overlay_resp"][k]
             if len(dx) < 10:
                 continue
+            tex = m.get("overlay_texture", [0] * (k + 1))[k]
+            if tex < 6.0:
+                F.append(Finding("vidéo", "overlay_lowtex", 0, f"Zone overlay {k + 1} trop peu contrastée",
+                                 f"Contraste mesuré {tex:.1f} (il faut au moins 6) : impossible de mesurer un décalage "
+                                 "au pixel près. Choisis un logo, un texte ou un cadre bien net."))
+                continue
             good = resp > 0.15
             if good.mean() < 0.5:
                 F.append(Finding("vidéo", "overlay_unstable", 0, f"Zone overlay {k + 1} pas assez fixe",
                                  "Le contenu de cette zone change trop pour mesurer un décalage. "
                                  "Choisis une partie vraiment fixe (logo, cadre, image de fond)."))
                 continue
-            fdx = median_filter_1d(np.where(good, dx, np.nan_to_num(np.median(dx[good]))), 9)
-            fdy = median_filter_1d(np.where(good, dy, np.nan_to_num(np.median(dy[good]))), 9)
+            fdx = median_filter_1d(np.where(good, dx, np.nan_to_num(np.median(dx[good]))), 15)
+            fdy = median_filter_1d(np.where(good, dy, np.nan_to_num(np.median(dy[good]))), 15)
             bx, by = np.median(fdx), np.median(fdy)
             dev = np.hypot(fdx - bx, fdy - by)
-            for s, e in segments(dev > 0.6, min_len=max(3, int(fps * 0.3)), max_gap=int(fps * 0.2)):
-                mdx, mdy = float(np.median(fdx[s:e] - bx)), float(np.median(fdy[s:e] - by))
+            noise = 1.4826 * np.median(np.abs(dev - np.median(dev)))
+            thr = max(0.8, 5 * noise, float(np.percentile(dev, 99)) * 0.5)
+            med_resp = float(np.median(resp[good]))
+            for s_, e in segments(dev > thr, min_len=max(5, int(fps * 0.5)), max_gap=int(fps * 0.2)):
+                seg_resp = float(np.median(resp[s_:e]))
+                sx, sy = fdx[s_:e] - bx, fdy[s_:e] - by
+                steady = np.std(sx) < 0.35 and np.std(sy) < 0.35
+                if seg_resp < max(0.3, 0.7 * med_resp) or not steady:
+                    continue   # mesure trop bruitée (compression, contenu qui bouge)
+                mdx, mdy = float(np.median(sx)), float(np.median(sy))
                 F.append(Finding("vidéo", "overlay_shift", 3, f"Overlay décalé (zone {k + 1})",
-                                 f"Pendant {(e - s) / fps:.1f} s, l'overlay est décalé de "
+                                 f"Pendant {(e - s_) / fps:.1f} s, l'overlay est décalé de "
                                  f"{mdx:+.1f} px horizontalement et {mdy:+.1f} px verticalement par rapport "
-                                 "au reste de la vidéo. Sur un vrai live, l'overlay ne bouge pas : c'est ce qui "
-                                 "a trahi Jadiwi (portion de vidéo recollée dans la scène).",
-                                 float(t[s]), float(t[min(e, n - 1)])))
-            # marches (changement brusque de position)
-            step = np.zeros(n)
-            L = 5
-            if n > 2 * L + 1:
-                a = np.hypot(fdx[2 * L:] - fdx[:-2 * L], fdy[2 * L:] - fdy[:-2 * L])
-                step[L:n - L] = a
-            for s, e in segments(step > 0.6, min_len=1):
-                j = s + int(np.argmax(step[s:e]))
-                ev.append((float(t[j]), "overlay", float(step[j])))
+                                 "au reste de la vidéo (mesure stable, bruit de fond ±{:.2f} px). Sur un vrai live, "
+                                 "l'overlay ne bouge pas : c'est ce qui a trahi Jadiwi (portion de vidéo recollée "
+                                 "dans la scène).".format(noise),
+                                 float(t[s_]), float(t[min(e, n - 1)])))
+                ev.append((float(t[s_]), "overlay", float(np.hypot(mdx, mdy))))
+                ev.append((float(t[min(e, n - 1)]), "overlay", float(np.hypot(mdx, mdy))))
 
             # netteté
             sharp = m["overlay_sharp"][k]
@@ -499,26 +543,24 @@ class VideoAnalyzer:
                 cur = [e]
         clusters.append(cur)
 
-        names = {"webcam": "saut de webcam", "game": "changement brusque du jeu", "timer": "saut du timer",
+        names = {"webcam": "saut de webcam", "game": "changement brusque du jeu",
                  "overlay": "déplacement de l'overlay", "audio": "coupure audio", "pts": "images manquantes",
                  "sharp": "changement de netteté/encodage", "freeze": "image figée"}
+        strong_sig = {"webcam", "overlay", "audio", "pts", "freeze"}
         sharp_alone = 0
         for c in clusters:
             sig = {e[1] for e in c}
-            strong = sig - {"game"}
+            strong = sig & strong_sig
             if not strong:
-                continue
-            main = [e[0] for e in c if e[1] in ("webcam", "timer", "overlay", "pts", "freeze")]
+                continue      # changements du jeu / netteté seuls : normal (transitions, débit du stream)
+            main = [e[0] for e in c if e[1] in strong_sig]
             t0 = min(main) if main else c[0][0]
             if len(sig) == 1:
                 only = next(iter(sig))
                 if only == "sharp":
                     sharp_alone += 1
-                if only == "overlay":
-                    res.findings.append(Finding("vidéo", "overlay_step", 2, "L'overlay saute d'un coup",
-                                                "Changement brusque de position de l'overlay.", t0))
                 continue
-            sev = 3 if (len(sig) >= 3 or "overlay" in sig or {"webcam", "timer"} <= sig) else 2
+            sev = 3 if (len(strong) >= 2 or "overlay" in sig) else 2
             res.findings.append(Finding(
                 "vidéo", "splice", sev, "Coupure probable (plusieurs indices au même instant)",
                 "Au même moment : " + ", ".join(names.get(s, s) for s in sorted(sig)) +

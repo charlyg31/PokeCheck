@@ -1,11 +1,13 @@
 import sys
 
-from PySide6.QtWidgets import QApplication
-
-from .gui.main_window import MainWindow
-
 
 def main():
+    if "--cli" in sys.argv:
+        from .cli import main as cli_main
+        args = [a for a in sys.argv[1:] if a != "--cli"]
+        sys.exit(cli_main(args))
+    from PySide6.QtWidgets import QApplication
+    from .gui.main_window import MainWindow
     app = QApplication(sys.argv)
     app.setApplicationName("PokeCheck")
     app.setStyle("Fusion")

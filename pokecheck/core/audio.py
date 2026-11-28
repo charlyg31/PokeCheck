@@ -120,7 +120,7 @@ def analyze_audio(path: str, progress=None):
             a = before[i + 3]
             if abs(a - b) > 18 and b > -50 and a > -50:
                 if np.std(db[i - 5:i]) < 3 and np.std(db[i + 1:i + 6]) < 3:
-                    events.append((i / 100.0, "audio", float(a - b)))
+                    events.append((i / 100.0, "audio_level", float(a - b)))
                     jumps += 1
         if jumps:
             findings.append(Finding("audio", "level_jumps", 0, "Sauts de volume brusques",
