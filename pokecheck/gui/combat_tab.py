@@ -102,6 +102,13 @@ class CombatTab(QWidget):
         top.addRow("Pokémon suivi", self.dv_species)
         top.addRow("Marge de stat exp (±)", self.dv_margin)
         top.addRow("DV attendus (manip)", self.dv_expected)
+        self.dv_wild = QCheckBox("Capturé à l'état sauvage (vérifie les DV avec le RNG du jeu)")
+        self.dv_wild.setChecked(True)
+        self.dv_ver = QComboBox()
+        for k, n in g.VERSIONS.items():
+            self.dv_ver.addItem(n, k)
+        top.addRow(self.dv_wild)
+        top.addRow("Version", self.dv_ver)
         v.addLayout(top)
 
         row = QHBoxLayout()
@@ -233,6 +240,14 @@ class CombatTab(QWidget):
                 return
         self.dv_result = g.solve_dvs(species, obs)
         self.dv_findings = g.dv_findings(species, self.dv_result, obs, expected)
+        if self.dv_wild.isChecked():
+            f, keep = g.wild_dv_finding(species, self.dv_result, (self.dv_ver.currentData(),))
+            if f is None:
+                self.dv_findings.append(Finding("rng", "wild_dv_na", 0, "Vérification RNG des DV non applicable",
+                                                f"{g.sp_name(species)} n'apparaît dans aucune zone sauvage de cette "
+                                                "version (herbes / eau)."))
+            else:
+                self.dv_findings.append(f)
         self.dv_label.setText("<br>".join(f"<b>{f.title}</b> — {f.detail}" for f in self.dv_findings))
         self._refresh()
 

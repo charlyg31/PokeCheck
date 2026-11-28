@@ -189,6 +189,64 @@ def statexp_from_kos(kos: list) -> tuple:
 
 
 # --------------------------------------------------------------------------
+# Corrélation du RNG : DV possibles d'un Pokémon sauvage
+# --------------------------------------------------------------------------
+# Une rencontre utilise des valeurs consécutives de hRandomAdd : test de rencontre (< taux de la zone),
+# puis octet bas des DV (16 x Vitesse + Spécial), puis octet haut (16 x Attaque + Défense). Le DIV avançant
+# d'un nombre fixe de cycles entre ces appels, les trois valeurs sont liées (Glitch City, « RNG correlation
+# (Generation I) »). La relation ci-dessous reproduit exactement, entrée par entrée, les 14 listes publiées
+# de DV possibles par taux de rencontre (altissimo1, Rouge/Bleu taux 5-30, Jaune taux 3-30).
+WILD_DV_RULE = {"red": (202, 6), "blue": (202, 6), "yellow": (200, 7)}
+
+
+def wild_dv_possible(dvs, rate: int, version: str = "red") -> bool:
+    atk, dfn, spd, spc = dvs
+    start, extra = WILD_DV_RULE[version]
+    low, high = 16 * spd + spc, 16 * atk + dfn
+    return (3 * low - 2 * high - start) % 256 < rate + extra
+
+
+def wild_rates(species: str, level: Optional[int], versions) -> set:
+    """Taux de rencontre des zones (herbes / eau) où ce Pokémon (à ce niveau) apparaît."""
+    rates = set()
+    for v in versions:
+        for area, a in data()["wild"][v].items():
+            for kind in ("grass", "water"):
+                tab = a.get(kind)
+                if tab and any(sp == species and (level is None or lv == level) for lv, sp in tab["slots"]):
+                    rates.add((v, tab["rate"]))
+    return rates
+
+
+def wild_dv_filter(species: str, candidates, versions, level: Optional[int] = None):
+    """Garde les combinaisons de DV compatibles avec une rencontre sauvage de ce Pokémon."""
+    rates = wild_rates(species, level, versions)
+    if not rates:
+        return None, rates
+    keep = [c for c in candidates if any(wild_dv_possible(tuple(int(x) for x in c), r, v) for v, r in rates)]
+    return keep, rates
+
+
+def wild_dv_finding(species: str, res, versions, level=None, label=""):
+    if res is None or not res.possible:
+        return None, None
+    keep, rates = wild_dv_filter(species, res.candidates, versions, level)
+    if keep is None:
+        return None, None
+    name = sp_name(species)
+    rtxt = ", ".join(f"{r} ({VERSIONS[v]})" for v, r in sorted(rates))
+    if not keep:
+        return Finding("rng", "wild_dv_impossible", 2, f"DV de {name} impossibles pour un Pokémon sauvage{label}",
+                       f"Les DV possibles d'après les stats ({len(res.candidates)} combinaison(s)) ne peuvent pas sortir "
+                       f"d'une rencontre sauvage avec un taux de {rtxt} : le RNG du jeu lie le test de rencontre aux "
+                       "deux octets de DV. Causes possibles : Pokémon obtenu autrement (échange, cadeau), stats mal "
+                       "lues, ROM ou sauvegarde modifiée, ou (rare) une frame de lag en plus pendant la rencontre."), keep
+    return Finding("rng", "wild_dv_ok", 0, f"DV de {name} compatibles avec le RNG{label}",
+                   f"{len(keep)} combinaison(s) sur {len(res.candidates)} restent possibles pour une rencontre sauvage "
+                   f"(taux {rtxt})."), keep
+
+
+# --------------------------------------------------------------------------
 # Rencontres sauvages
 # --------------------------------------------------------------------------
 def areas(version: str) -> list:

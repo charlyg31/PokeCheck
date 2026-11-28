@@ -154,6 +154,14 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
             if res.impossible_at is not None:
                 f.time_s = sorted(obs, key=lambda o: o[0])[res.impossible_at][0]
             F.append(f)
+        # capturé à l'état sauvage ? (rencontre de la même espèce lue plus tôt dans la run)
+        first_t = min(o[0] for o in obs)
+        wild_lv = [e.data.get("level") for e in events if e.kind == "wild" and e.t < first_t
+                   and match_species(e.data["name"]) == sp]
+        if wild_lv and res.possible:
+            f, keep = g.wild_dv_finding(sp, res, versions, wild_lv[-1], f" (« {nick} »)")
+            if f is not None:
+                F.append(f)
 
     # dégâts lus en combat
     if samples:

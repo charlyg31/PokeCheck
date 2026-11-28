@@ -101,6 +101,13 @@ registre DIV de la Game Boy, jamais affiché). PokeCheck suit donc deux choses :
   run elle-même. Validé avec un simulateur qui exécute la routine `Random_` exacte : aucune fausse alerte
   sur les runs honnêtes simulées, mais seulement une partie des raccords est repérée (environ 1 sur 4) :
   c'est un indice, pas un détecteur fiable à lui seul.
+- **Les DV d'un Pokémon sauvage** : une rencontre utilise des valeurs consécutives de hRandomAdd (test
+  de rencontre < taux de la zone, puis octet bas puis octet haut des DV). Le DIV avançant d'un nombre fixe
+  de cycles entre ces appels, elles sont liées : en Rouge/Bleu `(3 × bas − 2 × haut − 202) mod 256 < taux + 6`,
+  en Jaune `(3 × bas − 2 × haut − 200) mod 256 < taux + 7` (bas = 16 × Vitesse + Spécial, haut = 16 × Attaque
+  + Défense). Cette relation reproduit exactement les 14 listes publiées de DV possibles par taux de
+  rencontre. Des DV hors de cette relation pour un Pokémon capturé sont signalés (« impossibles pour un
+  Pokémon sauvage »), automatiquement si la capture est lue à l'écran, ou via le solveur de DV.
 - **La cohérence statistique** : critiques, précision (touche si aléatoire < précision × 255 / 100), jets de
   dégâts et DV comparés aux probabilités exactes du jeu. Indice de chance global et par tranche de 5 minutes ;
   une run sans aucun passage malchanceux est signalée (signature d'une run recollée à partir des meilleures
@@ -152,4 +159,5 @@ Les polices viennent de pret/pokered (`gen1_font.png`) et einstein95/pokered-fr 
 `python tests/test_ocr.py` teste la lecture du timer, `python tests/test_gen1.py` le moteur Gen 1,
 `python tests/make_gb_run.py [--fr]` + `python tests/test_screen.py` la lecture de l'écran du jeu,
 `python tests/test_dsum.py` et `python tests/test_dsum_video.py` le suivi du DSum (simulateur de `Random_`),
-`python tests/make_legit_hard.py` + `python tests/run_legit.py` l'absence de faux positifs.
+`python tests/make_legit_hard.py` + `python tests/run_legit.py` l'absence de faux positifs,
+`python tests/test_wild_dvs.py` la corrélation des DV sauvages.
