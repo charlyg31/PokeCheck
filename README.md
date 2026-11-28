@@ -25,6 +25,11 @@ Linux / macOS : `./lancer.sh`
 | **Audio** | Micro-coupures numériques, sauts de volume, durée audio ≠ vidéo |
 | **Passages copiés** | Séquences de jeu identiques image par image dans la même vidéo ou avec une autre run (deux vraies tentatives n'ont jamais le même RNG) |
 | **Points de contrôle** | Timer LiveSplit et IGT relevés à la main, comparés à la durée réelle de la vidéo |
+| **Lecture automatique du timer** | À partir d'un seul point de contrôle, l'outil apprend la police du timer dans la vidéo, lit le timer sur toute la run et repère chaque saut par rapport à la vidéo |
+
+Un lien YouTube ou Twitch peut être analysé directement : la vidéo est téléchargée dans un dossier
+temporaire, les zones sont détectées automatiquement, et le fichier est supprimé quand on ouvre une
+autre vidéo ou qu'on ferme PokeCheck.
 
 Pour l'IGT : le jeu compte 60 images par seconde alors que la Game Boy tourne à 59,7275 img/s,
 donc l'IGT avance ~0,46 % moins vite que le temps réel. S'il avance **plus** vite que la vidéo,
@@ -34,22 +39,37 @@ du temps de jeu a été retiré.
 Progression des PB, gros sauts près du record, montée très rapide dans le top, avance anormale sur
 le n°2, runs refusées ou sans vidéo, records dans beaucoup de catégories en peu de temps.
 
+### ⚔️ Combats & DV
+Toutes les formules viennent du désassemblage [pret/pokered](https://github.com/pret/pokered)
+(`CalcStat`, `CalculateDamage`, `CriticalHitTest`, `GainExperience`…).
+
+- **Solveur de DV** : on note les K.O. (stat exp calculée, partage entre participants compris),
+  les vitamines et les stats affichées à chaque level up. L'outil retrouve les DV possibles, ou
+  signale des stats impossibles (ROM modifiée, tentatives différentes recollées…).
+- **Rencontres** : vérifie qu'un Pokémon à ce niveau existe bien à cet endroit dans la version
+  jouée (Rouge, Bleu, Jaune), et donne sa probabilité.
+- **Dégâts** : recalcule les 39 jets possibles (217 à 255), critique ou non, avec STAB, table des
+  types Gen 1, niveaux de stats, boosts de badge (et leur bug de cumul), Protection / Mur Lumière.
+  Contre un Pokémon sauvage, tous ses DV possibles sont testés.
+
 ### 🎲 Chance
 Probabilité cumulée des événements chanceux, avec les formules du moteur Gen 1 :
-coups critiques (vitesse de base / 512, x8 pour les attaques à taux élevé), emplacements de
-rencontre (51, 51, 39, 25, 25, 25, 13, 13, 11, 3 sur 256), DV, raté 1/256, jet de dégâts (217-255).
+coups critiques (vitesse de base / 512, x8 pour les attaques à taux élevé, bug de Puissance), emplacements de
+rencontre (51, 51, 39, 25, 25, 25, 13, 13, 11, 3 sur 256), DV, raté 1/256, jet de dégâts (217-255),
+choix d'attaque de l'adversaire.
 Comparée au nombre de tentatives du runner.
 
 ## Utilisation
 
-1. **Vidéo** : ouvre le fichier (ou colle un lien YouTube/Twitch).
+1. **Vidéo** : ouvre le fichier, ou colle un lien YouTube/Twitch.
 2. Dessine les zones : écran de jeu, webcam, timer, et une ou plusieurs **parties fixes de l'overlay**
    (logo, cadre, image de fond — pas les splits). « Détection automatique » propose des zones.
-3. Ajoute au moins deux points de contrôle du timer et/ou de l'IGT.
+3. Ajoute un point de contrôle du timer (pour la lecture automatique) et/ou deux de l'IGT.
 4. Lance l'analyse. Double-clique un résultat pour aller à ce moment de la vidéo.
 5. **Historique** : entre le pseudo speedrun.com du runner.
-6. **Chance** : note les moments de chance vus dans la run.
-7. **Rapport** : exporte le rapport HTML (avec captures) ou JSON.
+6. **Combats & DV** : note les K.O., les level up, les rencontres et les dégâts vus.
+7. **Chance** : note les moments de chance vus dans la run.
+8. **Rapport** : exporte le rapport HTML (avec captures) ou JSON.
 
 Les zones et les points de contrôle sont enregistrés à côté de la vidéo (`*.pokecheck.json`).
 
@@ -62,11 +82,17 @@ Les zones et les points de contrôle sont enregistrés à côté de la vidéo (`
 
 ## Prévu
 
-- Lecture automatique du timer et de l'IGT (OCR de la police Gen 1)
-- Rejeu du RNG sur émulateur pour vérifier que les rencontres / DV / critiques vus sont possibles
+- Lecture automatique des stats, dégâts et IGT à l'écran (police Gen 1)
+- Rejeu sur émulateur des passages manipulés (intro, PNJ) pour vérifier le RNG
 - Gen 2 et Gen 3
+
+## Données
+
+`pokecheck/data/gen1.json` est généré par `python tools/extract_pokered.py chemin/pokered chemin/pokeyellow`
+à partir des dépôts pret/pokered et pret/pokeyellow.
 
 ## Tests
 
 `python tests/make_fake_run.py tests/fake_run.mp4` génère une fausse run truquée
-(splice, overlay décalé, passage copié) ; `python tests/run_core.py` l'analyse.
+(splice, overlay décalé, passage copié) ; `python tests/run_core.py` l'analyse,
+`python tests/test_ocr.py` teste la lecture du timer et `python tests/test_gen1.py` le moteur Gen 1.

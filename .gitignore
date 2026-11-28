@@ -7,4 +7,5 @@ tests/*.mp4
 tests/*.wav
 tests/*.png
 tests/report.html
+pokecheck_*/
 fake_audio.wav

@@ -3,7 +3,7 @@
 Formules du moteur Gen 1 :
   - coup critique : seuil = vitesse de base / 2 ; attaques à taux critique élevé
     (Tranche, Pince-Masse, Poing-Karaté, Tranch'herbe) x8, plafonné à 255 ;
-    proba = seuil / 256.
+    Puissance divise par 4 au lieu de multiplier (bug) ; proba = seuil / 256.
   - rencontres sauvages : 10 emplacements, probabilités fixes /256.
   - DV : chacun tiré uniformément entre 0 et 15.
   - « raté 1/256 » : une attaque à 100 % de précision rate 1 fois sur 256.
@@ -19,12 +19,9 @@ ENCOUNTER_SLOTS = [51, 51, 39, 25, 25, 25, 13, 13, 11, 3]   # sur 256
 
 
 def crit_chance(base_speed: int, high_crit: bool = False, focus_energy: bool = False) -> float:
-    t = base_speed // 2
-    if focus_energy:
-        t //= 4           # le bug Gen 1 : Puissance divise au lieu de multiplier
-    if high_crit:
-        t = min(255, t * 8)
-    return t / 256.0
+    """Reproduit CriticalHitTest (bug de Puissance compris)."""
+    from .gen1 import crit_chance as _c
+    return _c(base_speed, high_crit, focus_energy)
 
 
 def encounter_slot_chance(slots: list) -> float:

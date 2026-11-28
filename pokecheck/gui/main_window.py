@@ -10,6 +10,7 @@ from .common import FindingsTable
 from .video_tab import VideoTab
 from .history_tab import HistoryTab
 from .luck_tab import LuckTab
+from .combat_tab import CombatTab
 
 SCORE_COLORS = ["#2e7d32", "#f9a825", "#ef6c00", "#c62828"]
 
@@ -78,23 +79,30 @@ class MainWindow(QMainWindow):
         self.video = VideoTab()
         self.history = HistoryTab()
         self.luck = LuckTab()
+        self.combat = CombatTab(self.video, self.luck)
         self.report = ReportTab(self)
         self.tabs.addTab(self.video, "🎞️ Vidéo")
         self.tabs.addTab(self.history, "📈 Historique du runner")
+        self.tabs.addTab(self.combat, "⚔️ Combats && DV")
         self.tabs.addTab(self.luck, "🎲 Chance")
         self.tabs.addTab(self.report, "📋 Rapport")
         self.setCentralWidget(self.tabs)
-        for t in (self.video, self.history, self.luck):
+        for t in (self.video, self.history, self.combat, self.luck):
             t.findings_changed.connect(self.report.refresh)
         self.video.ed_claimed.editingFinished.connect(self.video._update_cp_findings)
         self.tabs.currentChanged.connect(lambda _: self.report.refresh())
         self.statusBar().showMessage("Ouvre une vidéo ou analyse un runner pour commencer.")
 
+    def closeEvent(self, e):
+        self.video.cleanup()
+        super().closeEvent(e)
+
     def all_findings(self):
-        return self.video.all_findings() + self.history.all_findings() + self.luck.all_findings()
+        return (self.video.all_findings() + self.history.all_findings() + self.combat.all_findings()
+                + self.luck.all_findings())
 
     def meta(self):
         m = {}
-        for t in (self.video, self.history, self.luck):
+        for t in (self.video, self.history, self.combat, self.luck):
             m.update(t.meta())
         return m

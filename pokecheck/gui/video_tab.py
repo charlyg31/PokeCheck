@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import tempfile
 
 import cv2
 from PySide6.QtCore import Qt, Signal
@@ -11,10 +13,11 @@ from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QPushButton, Q
                                QFileDialog, QMessageBox, QSplitter, QInputDialog, QButtonGroup, QScrollArea,
                                QDoubleSpinBox, QFormLayout)
 
-from ..core.models import Regions, fmt_time, parse_time
+from ..core.models import Regions, Finding, fmt_time, parse_time
 from ..core.video import VideoAnalyzer, auto_detect_regions
 from ..core.checkpoints import Checkpoint, analyze_checkpoints
 from ..core.compare import fingerprint, find_reuse, reuse_findings
+from ..core import timer_ocr
 from .common import Worker, FindingsTable
 from .frame_view import FrameView
 
@@ -65,6 +68,7 @@ class VideoTab(QWidget):
         self.other_path = None
         self.worker = None
         self.analyzer = None
+        self.temp_dir = None
         self._build()
 
     # ------------------------------------------------------------------ UI
@@ -73,7 +77,7 @@ class VideoTab(QWidget):
         top = QHBoxLayout()
         b_open = QPushButton("📂 Ouvrir une vidéo…")
         b_open.clicked.connect(self.open_dialog)
-        b_dl = QPushButton("🌐 Télécharger (YouTube / Twitch)…")
+        b_dl = QPushButton("🌐 Analyser un lien YouTube / Twitch…")
         b_dl.clicked.connect(self.download_dialog)
         self.lbl_path = QLabel("Aucune vidéo")
         self.lbl_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -187,7 +191,10 @@ class VideoTab(QWidget):
         self.chk_audio.setChecked(True)
         self.chk_self = QCheckBox("Chercher des passages copiés-collés dans la vidéo")
         self.chk_self.setChecked(True)
+        self.chk_ocr = QCheckBox("Lire le timer automatiquement (zone timer + 1 point de contrôle timer)")
+        self.chk_ocr.setChecked(True)
         gal.addWidget(self.chk_audio)
+        gal.addWidget(self.chk_ocr)
         gal.addWidget(self.chk_self)
         orow = QHBoxLayout()
         self.lbl_other = QLabel("Comparer avec une autre run : aucune")
@@ -247,19 +254,23 @@ class VideoTab(QWidget):
         if p:
             self.open_video(p)
 
-    def open_video(self, path: str):
+    def open_video(self, path: str, temp_dir: str = None):
         cap = cv2.VideoCapture(path)
         if not cap.isOpened():
             QMessageBox.warning(self, "Erreur", "Impossible d'ouvrir cette vidéo.")
             return
+        if self.temp_dir and self.temp_dir != temp_dir:
+            self.cleanup()
         if self.cap:
             self.cap.release()
+        self.temp_dir = temp_dir
         self.cap = cap
         self.path = path
         self.fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
         self.nframes = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
         self.lbl_path.setText(f"{os.path.basename(path)} — {self.fps:.2f} img/s — "
-                              f"{fmt_time(self.nframes / self.fps)}")
+                              f"{fmt_time(self.nframes / self.fps)}" +
+                              (" — téléchargée temporairement" if temp_dir else ""))
         self.result, self.reuse, self.cp_findings = None, [], []
         self.checkpoints = []
         self.lst_cp.clear()
@@ -330,13 +341,34 @@ class VideoTab(QWidget):
                 QMessageBox.warning(self, "Erreur", str(e))
 
     def download_dialog(self):
-        url, ok = QInputDialog.getText(self, "Télécharger", "Lien de la vidéo (YouTube, Twitch…) :")
+        url, ok = QInputDialog.getText(self, "Analyser un lien",
+                                       "Lien de la vidéo (YouTube, VOD Twitch…).\nElle est téléchargée dans un "
+                                       "dossier temporaire et supprimée quand tu ouvres une autre vidéo ou "
+                                       "fermes PokeCheck :")
         if not ok or not url.strip():
             return
-        folder = QFileDialog.getExistingDirectory(self, "Dossier où enregistrer la vidéo")
-        if not folder:
-            return
-        self._start(Worker(download_video, url.strip(), folder), self.open_video)
+        folder = tempfile.mkdtemp(prefix="pokecheck_")
+
+        def done(path):
+            self.open_video(path, temp_dir=folder)
+            self.auto_regions()
+
+        def job(url, folder, progress=None):
+            try:
+                return download_video(url, folder, progress)
+            except Exception:
+                shutil.rmtree(folder, ignore_errors=True)
+                raise
+        self._start(Worker(job, url.strip(), folder), done)
+
+    def cleanup(self):
+        """Supprime la vidéo téléchargée temporairement."""
+        if self.cap:
+            self.cap.release()
+            self.cap = None
+        if self.temp_dir:
+            shutil.rmtree(self.temp_dir, ignore_errors=True)
+            self.temp_dir = None
 
     # ------------------------------------------------------------ zones
     def _on_rect(self, mode, r):
@@ -449,14 +481,42 @@ class VideoTab(QWidget):
         min_s = self.spin_reuse.value()
         analyzer = self.analyzer
         game = self.regions.game
+        timer_rect = self.regions.timer
+        timer_cps = [c for c in self.checkpoints if c.kind == "timer"]
+        do_ocr = self.chk_ocr.isChecked()
+        claimed = 0.0
+        try:
+            if self.ed_claimed.text().strip():
+                claimed = parse_time(self.ed_claimed.text())
+        except ValueError:
+            pass
 
         def job(progress=None):
-            res = analyzer.run(lambda p, m: progress(p * (0.7 if (self_reuse or other) else 1.0), m))
+            res = analyzer.run(lambda p, m: progress(p * (0.6 if (self_reuse or other) else 0.75), m))
             reuse = []
             if analyzer._cancel:
                 return res, reuse
+            if do_ocr:
+                if not timer_rect or not timer_cps:
+                    res.findings.append(Finding("timer", "ocr_off", 0, "Lecture automatique du timer non faite",
+                                                "Il faut une zone timer et au moins un point de contrôle timer."))
+                else:
+                    try:
+                        progress(0.6 if (self_reuse or other) else 0.75, "Apprentissage des chiffres du timer…")
+                        cp = timer_cps[0]
+                        model = timer_ocr.calibrate(self.path, timer_rect, cp.video_t, cp.value)
+                        reads = timer_ocr.read_timer(self.path, timer_rect, model,
+                                                     progress=lambda p, m: progress(0.62 + 0.1 * p, m),
+                                                     cancel=lambda: analyzer._cancel)
+                        res.findings.extend(timer_ocr.analyze_readings(reads, claimed=claimed))
+                    except Exception as e:
+                        res.findings.append(Finding("timer", "ocr_error", 0, "Lecture automatique du timer impossible",
+                                                    str(e)))
+            if not (self_reuse or other):
+                progress(1.0, "Terminé")
+                return res, reuse
             if self_reuse or other:
-                progress(0.7, "Empreinte de la vidéo…")
+                progress(0.72, "Empreinte de la vidéo…")
                 fa = fingerprint(self.path, game, lambda p, m: progress(0.7 + 0.15 * p, m))
                 if self_reuse:
                     reuse += reuse_findings(find_reuse(fa, fa, same=True, min_seconds=min_s), "", True)
