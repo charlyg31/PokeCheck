@@ -27,6 +27,18 @@ Linux / macOS : `./lancer.sh`
 | **Points de contrôle** | Timer LiveSplit et IGT relevés à la main, comparés à la durée réelle de la vidéo |
 | **Lecture automatique du timer** | À partir d'un seul point de contrôle, l'outil apprend la police du timer dans la vidéo, lit le timer sur toute la run et repère chaque saut par rapport à la vidéo |
 
+### 📜 Lecture de l'écran du jeu
+PokeCheck lit l'écran Game Boy avec la police exacte du jeu (grille de 20 x 18 tuiles, positions
+reprises de pokered). La zone de jeu est recalée automatiquement au pixel près. Il relève :
+- les rencontres sauvages (espèce + niveau) et signale celles qui n'existent nulle part dans la version ;
+- les K.O. et le Pokémon du joueur au moment du K.O. (pour la stat exp) ;
+- les level up et la boîte de stats, et l'écran de résumé (n° Pokédex, niveau, PV max, stats) :
+  les DV sont vérifiés automatiquement ;
+- l'IGT affiché sur la carte dresseur et l'écran de sauvegarde, comparé à la durée de la vidéo.
+
+Tout est listé dans « Combats & DV → Lu à l'écran » et peut être envoyé au solveur de DV pour correction.
+Les textes sont reconnus en anglais (et en partie en français) ; les nombres dans toutes les langues.
+
 Un lien YouTube ou Twitch peut être analysé directement : la vidéo est téléchargée dans un dossier
 temporaire, les zones sont détectées automatiquement, et le fichier est supprimé quand on ouvre une
 autre vidéo ou qu'on ferme PokeCheck.
@@ -82,17 +94,18 @@ Les zones et les points de contrôle sont enregistrés à côté de la vidéo (`
 
 ## Prévu
 
-- Lecture automatique des stats, dégâts et IGT à l'écran (police Gen 1)
+- Lecture des PV et des attaques pendant les combats pour vérifier les dégâts automatiquement
 - Rejeu sur émulateur des passages manipulés (intro, PNJ) pour vérifier le RNG
 - Gen 2 et Gen 3
 
 ## Données
 
-`pokecheck/data/gen1.json` est généré par `python tools/extract_pokered.py chemin/pokered chemin/pokeyellow`
+La police (`gen1_font*.png`) vient de pret/pokered. `pokecheck/data/gen1.json` est généré par `python tools/extract_pokered.py chemin/pokered chemin/pokeyellow`
 à partir des dépôts pret/pokered et pret/pokeyellow.
 
 ## Tests
 
 `python tests/make_fake_run.py tests/fake_run.mp4` génère une fausse run truquée
 (splice, overlay décalé, passage copié) ; `python tests/run_core.py` l'analyse,
-`python tests/test_ocr.py` teste la lecture du timer et `python tests/test_gen1.py` le moteur Gen 1.
+`python tests/test_ocr.py` teste la lecture du timer, `python tests/test_gen1.py` le moteur Gen 1,
+`python tests/make_gb_run.py` + `python tests/test_screen.py` la lecture de l'écran du jeu.

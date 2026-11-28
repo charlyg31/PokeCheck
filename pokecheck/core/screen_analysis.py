@@ -1,0 +1,161 @@
+"""Exploite les événements lus à l'écran : rencontres, K.O., level up, résumé, IGT."""
+from __future__ import annotations
+
+import unicodedata
+from dataclasses import dataclass, field
+from typing import Optional
+
+from . import gen1 as g
+from .checkpoints import Checkpoint, analyze_checkpoints
+from .models import Finding, fmt_time
+
+
+def _plain(s: str) -> str:
+    s = unicodedata.normalize("NFD", s.upper())
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
+    return "".join(c for c in s if c.isalnum() or c in "?♀♂")
+
+
+_NAMES = None
+
+
+def match_species(text: str) -> Optional[str]:
+    """Nom lu à l'écran (anglais ou français, '?' = caractère illisible) -> clé d'espèce."""
+    global _NAMES
+    if _NAMES is None:
+        _NAMES = []
+        for key, v in g.data()["species"].items():
+            for n in (v["en"], v["fr"], key.replace("_", "")):
+                _NAMES.append((_plain(n).replace("♀", "F").replace("♂", "M"), key))
+    t = _plain(text).replace("♀", "F").replace("♂", "M")
+    if not t:
+        return None
+    best, bscore = None, 0.0
+    for n, key in _NAMES:
+        if len(n) != len(t):
+            continue
+        ok = sum(1 for a, b in zip(n, t) if a == b)
+        unk = t.count("?")
+        if ok + unk == len(n):
+            score = ok / len(n)
+            if score > bscore:
+                best, bscore = key, score
+    return best if bscore >= 0.6 else None
+
+
+def all_wild_levels(versions) -> dict:
+    """{(espèce, niveau): [lieux]} pour les versions données (herbes, eau, pêche, fixes)."""
+    d = g.data()
+    out = {}
+    for v in versions:
+        for area, a in d["wild"][v].items():
+            for kind in ("grass", "water"):
+                for lv, s in (a.get(kind) or {}).get("slots", []):
+                    out.setdefault((s, lv), set()).add(area + (" (eau)" if kind == "water" else ""))
+        for lv, s in d["fishing"][v]:
+            out.setdefault((s, lv), set()).add("pêche")
+    for lv, s in d["static"]:
+        out.setdefault((s, lv), set()).add("combat fixe")
+    return out
+
+
+@dataclass
+class ScreenReport:
+    findings: list = field(default_factory=list)
+    timeline: list = field(default_factory=list)     # (t, texte)
+    igt_points: list = field(default_factory=list)
+    dv: dict = field(default_factory=dict)            # surnom -> (espèce, DVResult, observations)
+
+
+def analyze_events(events: list, versions=("red", "blue"), video_duration: float = 0.0) -> ScreenReport:
+    rep = ScreenReport()
+    F = rep.findings
+    wild = all_wild_levels(versions)
+    nick_species = {}
+    kos_by_nick = {}
+    obs_by_nick = {}
+    pending_level = {}
+    last_hud = None
+
+    for e in events:
+        d = e.data
+        if e.kind in ("wild", "ko", "level") and d.get("hud"):
+            last_hud = d["hud"]
+        if e.kind == "wild":
+            sp = match_species(d["name"])
+            lv = d.get("level")
+            txt = f"Rencontre : {d['name']}" + (f" niv. {lv}" if lv else "")
+            rep.timeline.append((e.t, txt))
+            if sp and lv:
+                places = wild.get((sp, lv))
+                if not places:
+                    F.append(Finding("écran", "auto_encounter_impossible", 3,
+                                     f"Rencontre impossible : {g.sp_name(sp)} niv. {lv}",
+                                     f"Lu à l'écran à {fmt_time(e.t)} : ce Pokémon à ce niveau n'existe dans aucune "
+                                     "zone sauvage, pêche ou combat fixe de la version choisie. Vérifie la version ; "
+                                     "sinon ROM modifiée ou vidéo montée.", e.t))
+        elif e.kind == "ko":
+            sp = match_species(d["name"])
+            rep.timeline.append((e.t, f"K.O. : {d['name']}" + (f" (par {d['hud']})" if d.get("hud") else "")))
+            if sp:
+                kos_by_nick.setdefault(d.get("hud") or last_hud or "?", []).append((e.t, sp))
+        elif e.kind == "level":
+            rep.timeline.append((e.t, f"{d['name']} monte au niveau {d['num']}"))
+            pending_level = {"name": d["name"], "level": d["num"], "t": e.t}
+            sp = match_species(d["name"])
+            if sp:
+                nick_species.setdefault(d["name"], sp)
+        elif e.kind == "levelup_box":
+            st = d["stats"]
+            rep.timeline.append((e.t, "Stats au level up : " + ", ".join(f"{g.STAT_FR[k]} {v}" for k, v in st.items())))
+            if pending_level and e.t - pending_level["t"] < 8:
+                obs_by_nick.setdefault(pending_level["name"], []).append(
+                    (e.t, pending_level["level"], st))
+        elif e.kind == "status":
+            key = next((k for k, v in g.data()["species"].items() if v["dex"] == d["dex"]), None)
+            rep.timeline.append((e.t, f"Résumé : {d['name']} (n° {d['dex']:03d}) niv. {d['level']} — " +
+                                 ", ".join(f"{g.STAT_FR[k]} {v}" for k, v in d["stats"].items())))
+            if key:
+                nick_species[d["name"]] = key
+                obs_by_nick.setdefault(d["name"], []).append((e.t, d["level"], d["stats"]))
+        elif e.kind == "igt":
+            rep.timeline.append((e.t, f"IGT affiché : {int(d['value'] // 3600)}:{int(d['value'] % 3600 // 60):02d}"))
+            rep.igt_points.append(Checkpoint(e.t, "igt", d["value"]))
+
+    # IGT
+    if len(rep.igt_points) >= 2:
+        for f in analyze_checkpoints(rep.igt_points, video_duration):
+            f.source = "écran"
+            F.append(f)
+
+    # DV par Pokémon suivi
+    for nick, obs in obs_by_nick.items():
+        sp = nick_species.get(nick) or match_species(nick)
+        if not sp:
+            F.append(Finding("écran", "auto_dv_unknown", 0, f"Stats de « {nick} » lues mais espèce inconnue",
+                             "Ouvre le résumé de ce Pokémon une fois dans la run (ou renseigne-le dans le "
+                             "solveur de DV) pour que ses stats soient vérifiées."))
+            continue
+        kos = sorted(kos_by_nick.get(nick, []))
+        observations = []
+        for t, lvl, stats in sorted(obs, key=lambda o: o[0]):
+            before = [(s, 1) for tk, s in kos if tk <= t]
+            se = g.statexp_from_kos(before)
+            # marge : partages d'expérience et K.O. hors champ ne sont pas visibles à l'écran
+            margin = max(64, int(max(se) * 0.15))
+            observations.append(g.StatObservation(lvl, stats, se, margin, f"niveau {lvl} à {fmt_time(t)}"))
+        res = g.solve_dvs(sp, observations)
+        rep.dv[nick] = (sp, res, observations)
+        for f in g.dv_findings(sp, res, observations):
+            f.source = "écran"
+            f.title += f" (« {nick} », lu à l'écran)"
+            if res.impossible_at is not None:
+                f.time_s = sorted(obs, key=lambda o: o[0])[res.impossible_at][0]
+            F.append(f)
+
+    n_enc = sum(1 for _, t in rep.timeline if t.startswith("Rencontre"))
+    n_ko = sum(1 for _, t in rep.timeline if t.startswith("K.O."))
+    F.append(Finding("écran", "screen_summary", 0, "Lecture de l'écran du jeu",
+                     f"{len(rep.timeline)} éléments lus : {n_enc} rencontre(s), {n_ko} K.O., "
+                     f"{sum(len(o) for o in obs_by_nick.values())} relevé(s) de stats, {len(rep.igt_points)} IGT."))
+    return rep

@@ -1,0 +1,10 @@
+import sys, time; sys.path.insert(0, ".")
+from pokecheck.core.gbscreen import scan_video, refine_rect
+from pokecheck.core.screen_analysis import analyze_events
+from pokecheck.core.models import fmt_time
+p = "tests/gb_run.mp4"
+t0 = time.time(); r = refine_rect(p, (96, 64, 488, 426)); print("rect affiné", r, round(time.time()-t0, 1), "s")
+t0 = time.time(); ev = scan_video(p, r); print("scan", round(time.time()-t0, 1), "s,", len(ev), "événements")
+rep = analyze_events(ev, ("red", "blue"), 60)
+for t, txt in rep.timeline: print(" ", fmt_time(t), txt)
+for f in rep.findings: print(f.severity, f.kind, f.title, "|", f.detail[:140])

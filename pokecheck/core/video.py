@@ -391,13 +391,20 @@ class VideoAnalyzer:
         # --- images dupliquées / gelées ------------------------------------
         dup = m["full"] < 0.15
         dup[0] = False
-        for s, e in segments(dup, min_len=int(fps * 0.5)):
-            dur = (e - s) / fps
-            F.append(Finding("vidéo", "freeze", 2 if dur >= 2 else 1, "Image totalement figée",
-                             f"L'image entière (webcam et timer compris) ne bouge plus pendant {dur:.1f} s. "
-                             "Un gel peut masquer un raccord.",
-                             float(t[s]), float(t[min(e, n - 1)])))
-            ev.append((float(t[s]), "freeze", dur))
+        live = has["webcam"] or has["timer"]   # sans webcam ni timer, un écran fixe est normal
+        frozen = segments(dup, min_len=int(fps * 0.5))
+        if live:
+            for s, e in frozen:
+                dur = (e - s) / fps
+                F.append(Finding("vidéo", "freeze", 2 if dur >= 2 else 1, "Image totalement figée",
+                                 f"L'image entière (webcam et timer compris) ne bouge plus pendant {dur:.1f} s. "
+                                 "Un gel peut masquer un raccord.",
+                                 float(t[s]), float(t[min(e, n - 1)])))
+                ev.append((float(t[s]), "freeze", dur))
+        elif frozen:
+            F.append(Finding("vidéo", "freeze_info", 0, "Passages où l'image entière est fixe",
+                             f"{len(frozen)} passage(s). Sans zone webcam ni timer, c'est normal (menus, textes) ; "
+                             "définis ces zones pour que les gels soient vérifiés."))
 
         # --- pics webcam / jeu / timer ---------------------------------------
         for name in ("webcam", "game", "timer"):

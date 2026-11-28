@@ -144,6 +144,24 @@ def wild(root, version):
     return out
 
 
+def fishing(root):
+    out = [[5, "MAGIKARP"]]           # Canne
+    for fn in ("data/wild/good_rod.asm", "data/wild/super_rod.asm"):
+        try:
+            txt = read(root, fn)
+        except OSError:
+            continue
+        for lv, spc in re.findall(r"db\s+(\d+),\s*(\w+)", txt):
+            if [int(lv), spc] not in out:
+                out.append([int(lv), spc])
+    return out
+
+
+# Combats fixes (pas dans les tables de rencontres)
+STATIC = [[30, "SNORLAX"], [50, "ARTICUNO"], [50, "ZAPDOS"], [50, "MOLTRES"], [70, "MEWTWO"],
+          [40, "VOLTORB"], [43, "ELECTRODE"], [30, "MAROWAK"]]
+
+
 def main():
     red, yellow = sys.argv[1], sys.argv[2]
     data = {
@@ -154,6 +172,8 @@ def main():
         "type_chart": type_chart(red),
         "encounter_slots": [51, 51, 39, 25, 25, 25, 13, 13, 11, 3],
         "wild": {"red": wild(red, "RED"), "blue": wild(red, "BLUE"), "yellow": wild(yellow, "YELLOW")},
+        "fishing": {"red": fishing(red), "blue": fishing(red), "yellow": fishing(yellow)},
+        "static": STATIC,
     }
     here = os.path.dirname(os.path.abspath(__file__))
     out = os.path.join(here, "..", "pokecheck", "data", "gen1.json")

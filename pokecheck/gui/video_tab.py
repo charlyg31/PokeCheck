@@ -17,7 +17,8 @@ from ..core.models import Regions, Finding, fmt_time, parse_time
 from ..core.video import VideoAnalyzer, auto_detect_regions
 from ..core.checkpoints import Checkpoint, analyze_checkpoints
 from ..core.compare import fingerprint, find_reuse, reuse_findings
-from ..core import timer_ocr
+from ..core import timer_ocr, gbscreen
+from ..core.screen_analysis import analyze_events
 from .common import Worker, FindingsTable
 from .frame_view import FrameView
 
@@ -53,6 +54,7 @@ def download_video(url: str, folder: str, progress=None):
 
 class VideoTab(QWidget):
     findings_changed = Signal()
+    screen_read = Signal(object, object)    # (événements, rapport)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -193,7 +195,10 @@ class VideoTab(QWidget):
         self.chk_self.setChecked(True)
         self.chk_ocr = QCheckBox("Lire le timer automatiquement (zone timer + 1 point de contrôle timer)")
         self.chk_ocr.setChecked(True)
+        self.chk_screen = QCheckBox("Lire l'écran du jeu (rencontres, K.O., level up, résumé, IGT)")
+        self.chk_screen.setChecked(True)
         gal.addWidget(self.chk_audio)
+        gal.addWidget(self.chk_screen)
         gal.addWidget(self.chk_ocr)
         gal.addWidget(self.chk_self)
         orow = QHBoxLayout()
@@ -484,6 +489,9 @@ class VideoTab(QWidget):
         timer_rect = self.regions.timer
         timer_cps = [c for c in self.checkpoints if c.kind == "timer"]
         do_ocr = self.chk_ocr.isChecked()
+        do_screen = self.chk_screen.isChecked() and game is not None
+        versions = {0: ("red", "blue"), 1: ("yellow",), 2: ("red", "blue")}[self.cmb_game.currentIndex()]
+        screen_out = {}
         claimed = 0.0
         try:
             if self.ed_claimed.text().strip():
@@ -492,7 +500,7 @@ class VideoTab(QWidget):
             pass
 
         def job(progress=None):
-            res = analyzer.run(lambda p, m: progress(p * (0.6 if (self_reuse or other) else 0.75), m))
+            res = analyzer.run(lambda p, m: progress(p * 0.6, m))
             reuse = []
             if analyzer._cancel:
                 return res, reuse
@@ -502,7 +510,7 @@ class VideoTab(QWidget):
                                                 "Il faut une zone timer et au moins un point de contrôle timer."))
                 else:
                     try:
-                        progress(0.6 if (self_reuse or other) else 0.75, "Apprentissage des chiffres du timer…")
+                        progress(0.6, "Apprentissage des chiffres du timer…")
                         cp = timer_cps[0]
                         model = timer_ocr.calibrate(self.path, timer_rect, cp.video_t, cp.value)
                         reads = timer_ocr.read_timer(self.path, timer_rect, model,
@@ -512,24 +520,42 @@ class VideoTab(QWidget):
                     except Exception as e:
                         res.findings.append(Finding("timer", "ocr_error", 0, "Lecture automatique du timer impossible",
                                                     str(e)))
+            if do_screen and not analyzer._cancel:
+                try:
+                    progress(0.73, "Alignement sur la grille de l'écran Game Boy…")
+                    rect = gbscreen.refine_rect(self.path, game)
+                    screen_out["rect"] = rect
+                    ev = gbscreen.scan_video(self.path, rect, progress=lambda p, m: progress(0.74 + 0.1 * p, m),
+                                             cancel=lambda: analyzer._cancel)
+                    rep = analyze_events(ev, versions, res.duration)
+                    screen_out["events"], screen_out["report"] = ev, rep
+                    res.findings.extend(rep.findings)
+                except Exception as e:
+                    res.findings.append(Finding("écran", "screen_error", 0, "Lecture de l'écran impossible", str(e)))
             if not (self_reuse or other):
                 progress(1.0, "Terminé")
                 return res, reuse
             if self_reuse or other:
-                progress(0.72, "Empreinte de la vidéo…")
-                fa = fingerprint(self.path, game, lambda p, m: progress(0.7 + 0.15 * p, m))
+                progress(0.85, "Empreinte de la vidéo…")
+                fa = fingerprint(self.path, game, lambda p, m: progress(0.85 + 0.07 * p, m))
                 if self_reuse:
                     reuse += reuse_findings(find_reuse(fa, fa, same=True, min_seconds=min_s), "", True)
                 if other:
-                    progress(0.85, "Empreinte de l'autre run…")
+                    progress(0.92, "Empreinte de l'autre run…")
                     og = auto_detect_regions(other).game
-                    fb = fingerprint(other, og, lambda p, m: progress(0.85 + 0.13 * p, m))
+                    fb = fingerprint(other, og, lambda p, m: progress(0.92 + 0.07 * p, m))
                     reuse += reuse_findings(find_reuse(fa, fb, min_seconds=min_s), os.path.basename(other), False)
             progress(1.0, "Terminé")
             return res, reuse
 
         def done(out):
             self.result, self.reuse = out
+            if screen_out.get("rect") and tuple(screen_out["rect"]) != tuple(self.regions.game or ()):
+                self.regions.game = tuple(screen_out["rect"])
+                self._sync_zones()
+                self._save_sidecar()
+            if "report" in screen_out:
+                self.screen_read.emit(screen_out["events"], screen_out["report"])
             self._update_cp_findings()
             n = len([f for f in self.all_findings() if f.severity >= 2])
             self.lbl_status.setText(("Analyse annulée. " if self.result.cancelled else "Analyse terminée. ") +

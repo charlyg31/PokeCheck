@@ -70,6 +70,8 @@ class CombatTab(QWidget):
         tabs.addTab(self._build_dv(), "🧬 Solveur de DV")
         tabs.addTab(self._build_enc(), "🌿 Rencontres")
         tabs.addTab(self._build_dmg(), "⚔️ Dégâts")
+        tabs.addTab(self._build_screen(), "📜 Lu à l'écran")
+        self.tabs = tabs
         root.addWidget(tabs, 2)
         root.addWidget(QLabel("Résultats :"))
         self.table = FindingsTable()
@@ -439,6 +441,79 @@ class CombatTab(QWidget):
         if best_p and self.dmg_luck.isChecked() and self.luck_tab:
             self.luck_tab._add(f"Jet de dégâts ({g.data()['moves'][move]['name']} : {obs})", best_p, 1)
         self._refresh()
+
+    # ------------------------------------------------------------ lu à l'écran
+    def _build_screen(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        info = QLabel("Ce que l'analyse vidéo a lu directement à l'écran du jeu. Double-clique une ligne pour "
+                      "aller à ce moment. Tu peux envoyer les K.O. et level up d'un Pokémon au solveur de DV "
+                      "pour les corriger ou les compléter.")
+        info.setWordWrap(True)
+        info.setStyleSheet("color:#666")
+        v.addWidget(info)
+        self.st = QTableWidget(0, 2)
+        self.st.setHorizontalHeaderLabels(["Moment", "Lu à l'écran"])
+        self.st.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.st.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.st.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.st.cellDoubleClicked.connect(self._screen_seek)
+        v.addWidget(self.st, 1)
+        row = QHBoxLayout()
+        self.cmb_nick = QComboBox()
+        b = QPushButton("Envoyer au solveur de DV")
+        b.clicked.connect(self._screen_to_dv)
+        row.addWidget(QLabel("Pokémon :"))
+        row.addWidget(self.cmb_nick, 1)
+        row.addWidget(b)
+        v.addLayout(row)
+        self.screen_events, self.screen_report = [], None
+        return w
+
+    def set_screen(self, events, report):
+        from ..core.screen_analysis import match_species
+        self.screen_events, self.screen_report = events, report
+        self.st.setRowCount(len(report.timeline))
+        for r, (t, txt) in enumerate(report.timeline):
+            self.st.setItem(r, 0, QTableWidgetItem(fmt_time(t)))
+            self.st.setItem(r, 1, QTableWidgetItem(txt))
+        nicks = sorted({e.data.get("name") for e in events if e.kind in ("level", "status")} - {None})
+        self.cmb_nick.clear()
+        self.cmb_nick.addItems(nicks)
+
+    def _screen_seek(self, row, _c):
+        if self.video_tab and self.screen_report and 0 <= row < len(self.screen_report.timeline):
+            self.video_tab.seek_time(max(0.0, self.screen_report.timeline[row][0] - 0.5))
+
+    def _screen_to_dv(self):
+        from ..core.screen_analysis import match_species
+        nick = self.cmb_nick.currentText()
+        if not nick:
+            return
+        journal, pending = [], None
+        species = None
+        for e in self.screen_events:
+            d = e.data
+            if e.kind == "ko" and d.get("hud") == nick:
+                sp = match_species(d["name"])
+                if sp:
+                    journal.append(("ko", sp, 1))
+            elif e.kind == "level" and d["name"] == nick:
+                pending = d["num"]
+            elif e.kind == "levelup_box" and pending:
+                journal.append(("lvl", pending, dict(d["stats"])))
+                pending = None
+            elif e.kind == "status" and d["name"] == nick:
+                journal.append(("lvl", d["level"], dict(d["stats"])))
+                species = next((k for k, v in g.data()["species"].items() if v["dex"] == d["dex"]), None)
+        species = species or match_species(nick)
+        if species:
+            i = self.dv_species.findData(species)
+            if i >= 0:
+                self.dv_species.setCurrentIndex(i)
+        self.journal = journal
+        self._refresh_journal()
+        self.tabs.setCurrentIndex(0)
 
     # ------------------------------------------------------------ commun
     def _refresh(self):

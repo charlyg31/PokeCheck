@@ -90,6 +90,7 @@ class MainWindow(QMainWindow):
         for t in (self.video, self.history, self.combat, self.luck):
             t.findings_changed.connect(self.report.refresh)
         self.video.ed_claimed.editingFinished.connect(self.video._update_cp_findings)
+        self.video.screen_read.connect(self.combat.set_screen)
         self.tabs.currentChanged.connect(lambda _: self.report.refresh())
         self.statusBar().showMessage("Ouvre une vidéo ou analyse un runner pour commencer.")
 
