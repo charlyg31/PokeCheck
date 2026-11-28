@@ -67,6 +67,7 @@ class Hit:
     bar_before: Optional[int] = None
     bar_after: Optional[int] = None
     enemy_fresh: bool = False
+    acc_tainted: bool = False    # précision / esquive modifiée pendant ce combat
 
 
 def parse_battles(samples: list) -> list:
@@ -75,7 +76,7 @@ def parse_battles(samples: list) -> list:
     st = {"trainer": False, "enemy": None, "e_lv": None, "nick": "", "p_lv": None,
           "p_stages": {"atk": 0, "def": 0, "spc": 0}, "e_stages": {"atk": 0, "def": 0, "spc": 0},
           "p_scr": {"reflect": False, "ls": False}, "e_scr": {"reflect": False, "ls": False},
-          "fresh": True, "owner": None, "stat": None}
+          "fresh": True, "owner": None, "stat": None, "acc": False}
     pending: Optional[Hit] = None
     last_hp, prev_hp, last_bar, prev_bar = None, None, None, None
     stable_hp, stable_bar = None, None
@@ -129,6 +130,7 @@ def parse_battles(samples: list) -> list:
             st["enemy"] = match_species(l1.split(" ", 1)[1].rstrip("!")) if (wild_en or wild_fr) else None
             st["p_stages"] = {"atk": 0, "def": 0, "spc": 0}
             st["p_scr"] = {"reflect": False, "ls": False}
+            st["acc"] = False
             reset_enemy()
         elif (l2.startswith("out ") and l1.endswith("sent")) or l1.startswith("fait appel"):
             finish()
@@ -150,7 +152,7 @@ def parse_battles(samples: list) -> list:
                 pending = Hit(s.t, "enemy" if enemy else "player", mv, st["enemy"], st["e_lv"], st["trainer"],
                               st["nick"], st["p_lv"], dict(st["p_stages"]), dict(st["e_stages"]),
                               dict(st["p_scr"]), dict(st["e_scr"]), hp_before=stable_hp, bar_before=stable_bar,
-                              enemy_fresh=st["fresh"])
+                              enemy_fresh=st["fresh"], acc_tainted=st["acc"])
                 if not enemy:
                     st["fresh"] = False
         both = l1 + " " + l2
@@ -165,6 +167,8 @@ def parse_battles(samples: list) -> list:
         for w, k in STAT_WORDS.items():
             if re.search(r"\b" + w + r"\b", both):
                 st["stat"] = k
+        if re.search(r"\b(ACCURACY|EVADE|PRE|ESQ)\b", both):
+            st["acc"] = True
         up = "rose" in l2 or l2.startswith("gagne")
         down = "fell" in l2 or l2.startswith("perd")
         if (up or down) and st["owner"] and st["stat"] in ("atk", "def", "spc"):

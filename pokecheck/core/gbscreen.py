@@ -333,6 +333,7 @@ class Sample:
     p_lv: Optional[int]
     e_lv: Optional[int]
     e_bar: Optional[int]
+    luma: float = 0.0
 
 
 def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lambda: False, samples=None) -> list:
@@ -360,10 +361,9 @@ def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lamb
                     l2 = sc.text(16, 1, 19)
                     php = read_number(sc, 10, 11, 13)
                     pmax = read_number(sc, 10, 15, 17)
-                    if l1 or php is not None:
-                        samples.append(Sample(t, l1, l2, sc.text(7, 10, 20), php, pmax,
-                                              read_number(sc, 8, 15, 16), read_number(sc, 1, 5, 6),
-                                              enemy_hp_pixels(gbi)))
+                    samples.append(Sample(t, l1, l2, sc.text(7, 10, 20), php, pmax,
+                                          read_number(sc, 8, 15, 16), read_number(sc, 1, 5, 6),
+                                          enemy_hp_pixels(gbi), float(gbi.mean())))
                 found = {}
                 te = text_event(sc)
                 if te:

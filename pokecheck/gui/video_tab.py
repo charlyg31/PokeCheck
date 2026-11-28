@@ -504,7 +504,7 @@ class VideoTab(QWidget):
                     smp = []
                     ev = gbscreen.scan_video(self.path, rect, progress=lambda p, m: progress(0.74 + 0.1 * p, m),
                                              cancel=lambda: analyzer._cancel, samples=smp)
-                    rep = analyze_events(ev, versions, res.duration, smp)
+                    rep = analyze_events(ev, versions, res.duration, smp, self.path, rect)
                     screen_out["events"], screen_out["report"] = ev, rep
                     res.findings.extend(rep.findings)
                 except Exception as e:

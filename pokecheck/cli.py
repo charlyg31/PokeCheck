@@ -113,7 +113,7 @@ def main(argv=None):
             print("  zone de jeu recalée :", rect)
             smp = []
             ev = gbscreen.scan_video(path, rect, progress=_progress("écran"), samples=smp)
-            rep = analyze_events(ev, ("yellow",) if a.version == "y" else ("red", "blue"), res.duration, smp)
+            rep = analyze_events(ev, ("yellow",) if a.version == "y" else ("red", "blue"), res.duration, smp, path, rect)
             findings += rep.findings
             journal = rep.timeline
 

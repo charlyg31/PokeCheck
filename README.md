@@ -89,6 +89,23 @@ Toutes les formules viennent du désassemblage [pret/pokered](https://github.com
   types Gen 1, niveaux de stats, boosts de badge (et leur bug de cumul), Protection / Mur Lumière.
   Contre un Pokémon sauvage, tous ses DV possibles sont testés.
 
+### 🔀 Suivi du RNG
+L'état exact du RNG ne peut pas être lu dans une vidéo (la routine `Random_` ajoute à chaque tirage le
+registre DIV de la Game Boy, jamais affiché). PokeCheck suit donc deux choses :
+
+- **Le DSum** (hRandomAdd + hRandomSub, modulo 256) : DIV s'y annule, il ne bouge que par les retenues
+  (environ −0,5 par frame en exploration, +0,5 en combat). Chaque rencontre sauvage, datée à la frame
+  par le flash d'écran, donne une plage de DSum (rencontre si hRandomAdd < taux de la zone, emplacement
+  choisi par hRandomSub). Un filtre suit le DSum d'une rencontre à l'autre et signale les **ruptures de
+  continuité**, typiques d'un raccord entre deux tentatives. Les vitesses de dérive sont réestimées sur la
+  run elle-même. Validé avec un simulateur qui exécute la routine `Random_` exacte : aucune fausse alerte
+  sur les runs honnêtes simulées, mais seulement une partie des raccords est repérée (environ 1 sur 4) :
+  c'est un indice, pas un détecteur fiable à lui seul.
+- **La cohérence statistique** : critiques, précision (touche si aléatoire < précision × 255 / 100), jets de
+  dégâts et DV comparés aux probabilités exactes du jeu. Indice de chance global et par tranche de 5 minutes ;
+  une run sans aucun passage malchanceux est signalée (signature d'une run recollée à partir des meilleures
+  tentatives).
+
 ### 🎲 Chance
 Probabilité cumulée des événements chanceux, avec les formules du moteur Gen 1 :
 coups critiques (vitesse de base / 512, x8 pour les attaques à taux élevé, bug de Puissance), emplacements de
@@ -120,6 +137,7 @@ Les zones et les points de contrôle sont enregistrés à côté de la vidéo (`
 ## Prévu
 
 - Rejeu de fichiers d'inputs d'émulateur (.bk2) pour vérifier le RNG des runs sur émulateur
+- Pas sans rencontre dans les herbes comme observations supplémentaires du DSum
 - Gen 2 et Gen 3
 
 ## Données
@@ -132,4 +150,6 @@ Les polices viennent de pret/pokered (`gen1_font.png`) et einstein95/pokered-fr 
 `python tests/make_fake_run.py tests/fake_run.mp4` génère une fausse run truquée
 (splice, overlay décalé, passage copié) ; `python tests/run_core.py` l'analyse,
 `python tests/test_ocr.py` teste la lecture du timer, `python tests/test_gen1.py` le moteur Gen 1,
-`python tests/make_gb_run.py [--fr]` + `python tests/test_screen.py` la lecture de l'écran du jeu.
+`python tests/make_gb_run.py [--fr]` + `python tests/test_screen.py` la lecture de l'écran du jeu,
+`python tests/test_dsum.py` et `python tests/test_dsum_video.py` le suivi du DSum (simulateur de `Random_`),
+`python tests/make_legit_hard.py` + `python tests/run_legit.py` l'absence de faux positifs.

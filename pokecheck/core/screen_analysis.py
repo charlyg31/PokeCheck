@@ -65,9 +65,11 @@ class ScreenReport:
     timeline: list = field(default_factory=list)     # (t, texte)
     igt_points: list = field(default_factory=list)
     dv: dict = field(default_factory=dict)            # surnom -> (espèce, DVResult, observations)
+    rng: object = None                                 # rng_track.RngReport
 
 
-def analyze_events(events: list, versions=("red", "blue"), video_duration: float = 0.0, samples=None) -> ScreenReport:
+def analyze_events(events: list, versions=("red", "blue"), video_duration: float = 0.0, samples=None,
+                   path: str = None, rect=None) -> ScreenReport:
     rep = ScreenReport()
     F = rep.findings
     wild = all_wild_levels(versions)
@@ -174,6 +176,27 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
                                  + (" — critique" if h.crit else "") + (" — raté" if h.missed else "") + dmg))
         F.extend(check_hits(hits, stats_obs))
         rep.timeline.sort(key=lambda x: x[0])
+        from .rng_track import track
+        species_of_nick = {n: (nick_species.get(n) or match_species(n)) for n in
+                           set(nick_species) | {h.player_nick for h in hits}}
+        species_of_nick = {k: v for k, v in species_of_nick.items() if v}
+        rep.rng = track(hits, species_of_nick, stats_obs, rep.dv)
+        F.extend(rep.rng.findings)
+        if path and rect:
+            from .dsum_video import analyze_dsum
+            wild = []
+            for e in events:
+                if e.kind == "wild" and e.data.get("level"):
+                    sp = match_species(e.data["name"])
+                    if sp:
+                        wild.append((e.t, sp, e.data["level"]))
+            try:
+                fd, jr = analyze_dsum(path, rect, samples, wild, versions)
+                F.extend(fd)
+                rep.timeline.extend(jr)
+                rep.timeline.sort(key=lambda x: x[0])
+            except Exception as ex:
+                F.append(Finding("rng", "dsum_error", 0, "Suivi du DSum impossible", str(ex)))
 
     n_enc = sum(1 for _, t in rep.timeline if t.startswith("Rencontre"))
     n_ko = sum(1 for _, t in rep.timeline if t.startswith("K.O."))
