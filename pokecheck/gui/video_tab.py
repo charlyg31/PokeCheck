@@ -376,7 +376,14 @@ class VideoTab(QWidget):
         self.lbl_status.setText("Détection des zones…")
 
         def job(path, progress=None):
-            return auto_detect_regions(path)
+            from ..core.framing import find_game_rect
+            r = auto_detect_regions(path)
+            rect, conf = find_game_rect(path, progress=progress)
+            if rect:
+                r.game = rect
+                r.overlays = [o for o in r.overlays if not (o[0] < rect[0] + rect[2] and rect[0] < o[0] + o[2]
+                                                           and o[1] < rect[1] + rect[3] and rect[1] < o[1] + o[3])]
+            return r
 
         def done(r):
             if self.regions.timer and not r.timer:

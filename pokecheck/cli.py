@@ -76,9 +76,17 @@ def main(argv=None):
     try:
         regions = Regions(game=a.game, webcam=a.webcam, timer=a.timer, overlays=list(a.overlay))
         if not regions.game:
-            print("Détection automatique des zones…")
+            print("Cadrage automatique (boîte de texte du début de run)…")
+            from .core.framing import find_game_rect
+            rect, conf = find_game_rect(path, progress=_progress("cadrage"))
+            if rect:
+                regions.game = rect
+                print(f"  écran de jeu : {rect} (confiance {conf:.2f})")
+        if not regions.game or not regions.overlays:
+            print("Détection automatique des autres zones…")
             auto = auto_detect_regions(path)
-            regions.game = auto.game
+            if not regions.game:
+                regions.game = auto.game
             if not regions.webcam:
                 regions.webcam = auto.webcam
             if not regions.overlays:
@@ -110,7 +118,7 @@ def main(argv=None):
         charts = []
         if regions.game and not a.no_screen:
             print("Lecture de l'écran du jeu…")
-            rect = gbscreen.refine_rect(path, regions.game)
+            rect = regions.game if a.game is None else gbscreen.refine_rect(path, regions.game)
             print("  zone de jeu recalée :", rect)
             smp = []
             ev = gbscreen.scan_video(path, rect, progress=_progress("écran"), samples=smp)

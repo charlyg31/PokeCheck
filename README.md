@@ -12,6 +12,32 @@ d'être vérifiés à la main, avec un indice de suspicion sur 100 et un rapport
 
 Linux / macOS : `./lancer.sh`
 
+## Toutes les runs de speedrun.com + site (un seul lancement)
+
+```
+./lancer.sh --batch --nouvelles --site     # analyse seulement les runs qui n'ont pas encore de résultat
+./lancer.sh --batch --tout --site          # recalcule toutes les runs
+./lancer.sh --site pokecheck_resultats     # régénère seulement le site
+```
+
+Pour chaque run vérifiée des jeux Gen 1 (record actuel de chaque joueur, ou `--portee toutes`), PokeCheck
+télécharge la vidéo (720p par défaut) dans un dossier temporaire, cadre l'écran automatiquement, fait toute
+l'analyse (vidéo, audio, écran du jeu, combats, DV, RNG, critiques, passages copiés, historique du runner),
+écrit `pokecheck_resultats/resultats/<id>.json`, puis supprime la vidéo. On peut l'arrêter et le relancer :
+`--nouvelles` reprend où il s'était arrêté (`--reessayer` refait les runs en erreur).
+Options : `--jeu Yellow`, `--categorie Glitchless`, `--top 10`, `--limite 20`, `--hauteur 1080`.
+
+Le site (`pokecheck_resultats/site/index.html`) est statique : il se met sur n'importe quel hébergement
+(GitHub Pages, serveur web…). Il reste volontairement neutre : pas de note de suspicion, seulement des
+« points à vérifier » horodatés (liens directs vers le moment de la vidéo), avec une page de méthode.
+
+Comptez environ 25 à 40 minutes d'analyse par run d'1 h 45 sur un processeur récent.
+
+### Cadrage automatique
+L'écran de jeu est trouvé grâce à un repère présent au début de chaque run : la boîte de texte du jeu
+(intro du Prof. Chen, menus), toujours à la même place sur l'écran Game Boy. Elle est cherchée à toutes les
+échelles dans les 6 premières minutes, puis la zone est recalée au pixel près sur la grille des tuiles.
+
 ## Mode ligne de commande (serveur sans écran)
 
 ```

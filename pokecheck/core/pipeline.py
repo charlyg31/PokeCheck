@@ -1,0 +1,83 @@
+"""Analyse complète d'une run en un seul appel (utilisé par la ligne de commande et le mode « toutes les runs »)."""
+from __future__ import annotations
+
+import base64
+import time
+from typing import Optional
+
+from .. import __version__
+from . import gbscreen, timer_ocr
+from .compare import fingerprint, find_reuse, reuse_findings
+from .framing import find_game_rect
+from .models import Regions, fmt_time
+from .report import suspicion_score
+from .screen_analysis import analyze_events
+from .video import VideoAnalyzer, auto_detect_regions
+
+
+def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions] = None, timer_cp=None,
+                 claimed: float = 0.0, audio: bool = True, screen: bool = True, reuse: bool = True,
+                 progress=None) -> dict:
+    """Retourne un dictionnaire JSON-sérialisable avec tout le résultat."""
+    progress = progress or (lambda p, m: None)
+    t0 = time.time()
+    regions = regions or Regions()
+    framing_conf = None
+    if not regions.game:
+        rect, conf = find_game_rect(path, progress=lambda p, m: progress(0.05 * p, m))
+        framing_conf = conf
+        if rect:
+            regions.game = rect
+    auto = None
+    if not regions.webcam or not regions.overlays:
+        auto = auto_detect_regions(path)
+        if not regions.game and auto.game:
+            regions.game = gbscreen.refine_rect(path, auto.game)     # repère non trouvé : zone détectée puis recalée
+        if not regions.webcam and auto.webcam and not _overlap(auto.webcam, regions.game):
+            regions.webcam = auto.webcam
+        if not regions.overlays:
+            regions.overlays = [o for o in auto.overlays if not _overlap(o, regions.game)]
+    res = VideoAnalyzer(path, regions, audio).run(lambda p, m: progress(0.05 + 0.45 * p, m))
+    findings = list(res.findings)
+    out = {"pokecheck_version": __version__, "duration": res.duration, "fps": res.fps,
+           "frames": res.frame_count, "regions": regions.to_dict(), "framing_confidence": framing_conf,
+           "timeline": [], "charts": {}, "crits": [], "rng": {}}
+    if regions.timer and timer_cp:
+        try:
+            model = timer_ocr.calibrate(path, regions.timer, timer_cp[0], timer_cp[1])
+            reads = timer_ocr.read_timer(path, regions.timer, model, progress=lambda p, m: progress(0.5 + 0.1 * p, m))
+            findings += timer_ocr.analyze_readings(reads, claimed=claimed)
+        except Exception as e:
+            out["timer_error"] = str(e)
+    if screen and regions.game:
+        smp = []
+        ev = gbscreen.scan_video(path, regions.game, progress=lambda p, m: progress(0.6 + 0.25 * p, m), samples=smp)
+        rep = analyze_events(ev, versions, res.duration, smp, path, regions.game)
+        findings += rep.findings
+        out["timeline"] = [[t, txt] for t, txt in rep.timeline]
+        if rep.rng is not None and rep.rng.crits:
+            from .rng_track import crit_chart_png, crit_stats
+            out["charts"]["crits"] = base64.b64encode(crit_chart_png(rep.rng.crits)).decode()
+            out["crits"] = [[c.t, c.side, c.p, c.crit, c.label] for c in rep.rng.crits]
+            out["rng"]["crit_player"] = crit_stats(rep.rng.crits, "player")
+            out["rng"]["crit_enemy"] = crit_stats(rep.rng.crits, "enemy")
+        if rep.rng is not None:
+            out["rng"]["luck_z"] = rep.rng.z_total
+            out["rng"]["windows"] = rep.rng.windows
+    if reuse and regions.game:
+        progress(0.86, "Recherche de passages copiés…")
+        fa = fingerprint(path, regions.game, lambda p, m: progress(0.86 + 0.13 * p, m))
+        findings += reuse_findings(find_reuse(fa, fa, same=True), "", True)
+    out["findings"] = [f.to_dict() for f in findings]
+    out["score"], out["label"] = suspicion_score(findings)
+    out["analysis_seconds"] = round(time.time() - t0, 1)
+    progress(1.0, f"Analyse terminée en {fmt_time(out['analysis_seconds'])}")
+    return out
+
+
+def _overlap(a, b):
+    if not a or not b:
+        return False
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return not (ax + aw <= bx or bx + bw <= ax or ay + ah <= by or by + bh <= ay)

@@ -1,0 +1,197 @@
+"""Analyse de toutes les runs Gen 1 de speedrun.com, en un seul lancement.
+
+  python -m pokecheck --batch --nouvelles          # n'analyse que les runs sans résultat
+  python -m pokecheck --batch --tout               # recalcule toutes les runs
+Options : --dossier DOSSIER (défaut pokecheck_resultats), --portee classement|toutes, --top N,
+          --jeu TEXTE, --categorie TEXTE, --limite N, --reessayer (refait les runs en erreur), --site
+Chaque run donne resultats/<id>.json ; la vidéo est téléchargée dans un dossier temporaire puis supprimée.
+On peut arrêter (Ctrl+C) et relancer : avec --nouvelles, il reprend où il s'était arrêté.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import traceback
+from datetime import datetime
+
+from . import __version__
+from .core.history import analyze_runner, is_gen1
+from .core.models import fmt_time
+from .core.src_api import SrcClient, player_name
+
+
+def log(msg):
+    print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
+
+
+def video_url(run: dict):
+    for l in ((run.get("videos") or {}).get("links") or []):
+        u = l.get("uri", "")
+        if any(d in u for d in ("youtube.com", "youtu.be", "twitch.tv")):
+            return u
+    return None
+
+
+def discover_runs(client: SrcClient, scope: str = "classement", game_filter: str = "", cat_filter: str = ""):
+    """Liste les runs Gen 1 vérifiées (complètes, avec vidéo) de speedrun.com."""
+    games, url, params = [], "/games", {"name": "pokemon", "max": 200}
+    while url:
+        d = client._get(url, params)
+        games += [g for g in d.get("data", []) if is_gen1((g.get("names") or {}).get("international", ""))]
+        nxt = [l["uri"] for l in (d.get("pagination") or {}).get("links", []) if l.get("rel") == "next"]
+        url, params = (nxt[0], None) if nxt else (None, None)
+    if game_filter:
+        games = [g for g in games if game_filter.lower() in g["names"]["international"].lower()]
+    log(f"{len(games)} jeu(x) Gen 1 : " + ", ".join(g["names"]["international"] for g in games))
+    subvars, out = {}, []
+    for g in games:
+        gname = g["names"]["international"]
+        url = "/runs"
+        params = {"game": g["id"], "status": "verified", "max": 200, "embed": "category,players",
+                  "orderby": "date", "direction": "desc"}
+        runs = []
+        while url:
+            d = client._get(url, params)
+            runs += d.get("data", [])
+            nxt = [l["uri"] for l in (d.get("pagination") or {}).get("links", []) if l.get("rel") == "next"]
+            url, params = (nxt[0], None) if nxt else (None, None)
+        for r in runs:
+            if r.get("level"):
+                continue
+            cat = (r.get("category") or {}).get("data") or {}
+            if cat_filter and cat_filter.lower() not in cat.get("name", "").lower():
+                continue
+            cid = cat.get("id")
+            if cid not in subvars:
+                try:
+                    subvars[cid] = {v["id"]: v for v in client.category_variables(cid) if v.get("is-subcategory")}
+                except Exception:
+                    subvars[cid] = {}
+            sv = subvars[cid]
+            values = {k: v for k, v in (r.get("values") or {}).items() if k in sv}
+            sub = " / ".join(((sv[k].get("values") or {}).get("values", {}).get(v, {}) or {}).get("label", v)
+                             for k, v in sorted(values.items()))
+            players = [player_name(p) for p in ((r.get("players") or {}).get("data") or [])]
+            out.append({"id": r["id"], "game": gname, "game_id": g["id"], "category": cat.get("name", "?"),
+                        "subcategory": sub, "board": f"{gname} — {cat.get('name', '?')}" + (f" ({sub})" if sub else ""),
+                        "players": players, "time": float((r.get("times") or {}).get("primary_t") or 0),
+                        "date": r.get("date"), "weblink": r.get("weblink"), "video": video_url(r),
+                        "version": "yellow" if "yellow" in gname.lower() or "jaune" in gname.lower() else "redblue"})
+    # rangs (meilleur temps de chaque joueur par classement)
+    boards = {}
+    for r in out:
+        boards.setdefault(r["board"], {}).setdefault(tuple(r["players"]), []).append(r)
+    selected = []
+    for board, by_player in boards.items():
+        pbs = sorted((min(rs, key=lambda x: x["time"]) for rs in by_player.values()), key=lambda x: x["time"])
+        for rank, r in enumerate(pbs, 1):
+            r["rank"] = rank
+        selected += pbs if scope == "classement" else [r for rs in by_player.values() for r in rs]
+    return selected
+
+
+def analyze_one(run: dict, out_dir: str, history_cache: dict, max_height: int = 720) -> dict:
+    from .core.download import download_video
+    from .core.pipeline import analyze_full
+    result = {"run": run, "status": "ok", "analyzed_at": datetime.now().isoformat(timespec="seconds"),
+              "pokecheck_version": __version__}
+    temp = tempfile.mkdtemp(prefix="pokecheck_")
+    try:
+        log(f"  téléchargement : {run['video']}")
+        path = download_video(run["video"], temp, max_height=max_height)
+        versions = ("yellow",) if run["version"] == "yellow" else ("red", "blue")
+        last = [0]
+
+        def prog(p, m):
+            if time.time() - last[0] > 30:
+                last[0] = time.time()
+                log(f"  {p * 100:5.1f} %  {m}")
+        result["analysis"] = analyze_full(path, versions, claimed=run["time"], progress=prog)
+    except Exception as e:
+        result["status"] = "erreur"
+        result["error"] = f"{e}"
+        result["trace"] = traceback.format_exc(limit=4)
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+    for name in run["players"]:
+        if name not in history_cache:
+            try:
+                h = analyze_runner(name, True)
+                history_cache[name] = [f.to_dict() for f in h.findings]
+            except Exception as e:
+                history_cache[name] = [{"source": "historique", "kind": "error", "severity": 0,
+                                        "severity_label": "Info", "title": "Historique indisponible",
+                                        "detail": str(e), "time_s": None, "end_s": None}]
+        result.setdefault("history", {})[name] = history_cache[name]
+    return result
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="pokecheck --batch", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--tout", action="store_true", help="recalcule toutes les runs")
+    mode.add_argument("--nouvelles", action="store_true", help="n'analyse que les runs sans résultat")
+    ap.add_argument("--dossier", default="pokecheck_resultats")
+    ap.add_argument("--portee", choices=["classement", "toutes"], default="classement",
+                    help="classement = record personnel actuel de chaque joueur ; toutes = toutes les runs vérifiées")
+    ap.add_argument("--top", type=int, default=0, help="seulement les N premiers de chaque classement")
+    ap.add_argument("--jeu", default="", help="filtre sur le nom du jeu (ex. Yellow)")
+    ap.add_argument("--categorie", default="", help="filtre sur la catégorie (ex. Glitchless)")
+    ap.add_argument("--limite", type=int, default=0, help="nombre maximum de runs analysées ce lancement")
+    ap.add_argument("--reessayer", action="store_true", help="refait aussi les runs en erreur")
+    ap.add_argument("--hauteur", type=int, default=720, help="résolution de téléchargement (défaut 720)")
+    ap.add_argument("--site", action="store_true", help="génère le site à la fin")
+    a = ap.parse_args(argv)
+
+    res_dir = os.path.join(a.dossier, "resultats")
+    os.makedirs(res_dir, exist_ok=True)
+    client = SrcClient()
+    log("Récupération des runs sur speedrun.com…")
+    runs = discover_runs(client, a.portee, a.jeu, a.categorie)
+    runs = [r for r in runs if r.get("video")]
+    if a.top:
+        runs = [r for r in runs if r.get("rank", 99999) <= a.top]
+    with open(os.path.join(a.dossier, "runs.json"), "w", encoding="utf-8") as f:
+        json.dump(runs, f, ensure_ascii=False, indent=1)
+    todo = []
+    for r in sorted(runs, key=lambda r: (r["board"], r.get("rank", 0))):
+        path = os.path.join(res_dir, f"{r['id']}.json")
+        if a.nouvelles and os.path.exists(path):
+            if not a.reessayer:
+                continue
+            try:
+                if json.load(open(path, encoding="utf-8")).get("status") == "ok":
+                    continue
+            except Exception:
+                pass
+        todo.append(r)
+    if a.limite:
+        todo = todo[:a.limite]
+    log(f"{len(runs)} run(s) avec vidéo, {len(todo)} à analyser ({'tout recalculer' if a.tout else 'nouvelles'}).")
+    history_cache = {}
+    t0 = time.time()
+    for k, r in enumerate(todo, 1):
+        log(f"[{k}/{len(todo)}] {r['board']} — #{r.get('rank', '?')} {', '.join(r['players'])} "
+            f"{fmt_time(r['time'])}")
+        result = analyze_one(r, a.dossier, history_cache, a.hauteur)
+        tmp = os.path.join(res_dir, f"{r['id']}.json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False)
+        os.replace(tmp, os.path.join(res_dir, f"{r['id']}.json"))
+        el = time.time() - t0
+        log(f"  {result['status']} — moyenne {fmt_time(el / k)} par run, reste environ {fmt_time(el / k * (len(todo) - k))}")
+    if a.site:
+        from .site import build_site
+        build_site(a.dossier)
+    log("Terminé.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
