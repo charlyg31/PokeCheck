@@ -29,7 +29,7 @@ import numpy as np
 SLOT_TH = [50, 101, 140, 165, 190, 215, 228, 241, 252, 255]
 GB_FPS = 4194304 / 70224
 _SLOT_OF_SUB = np.searchsorted(np.array(SLOT_TH), np.arange(256))   # emplacement 0..9 pour chaque hRandomSub
-EXTRA_VAR = 0.08      # bruit par frame (autres appels au RNG : PNJ, IA, timing du V-Blank)
+EXTRA_VAR = 0.08      # bruit par frame (autres appels au RNG : PNJ, choix de l'adversaire, timing du V-Blank)
 
 
 def slot_likelihood(rate: int, slots) -> np.ndarray:
