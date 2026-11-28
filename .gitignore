@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.pokecheck.json
+tests/*.mp4
+tests/*.wav
+tests/*.png
+tests/report.html
+fake_audio.wav
