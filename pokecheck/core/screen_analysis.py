@@ -67,7 +67,7 @@ class ScreenReport:
     dv: dict = field(default_factory=dict)            # surnom -> (espèce, DVResult, observations)
 
 
-def analyze_events(events: list, versions=("red", "blue"), video_duration: float = 0.0) -> ScreenReport:
+def analyze_events(events: list, versions=("red", "blue"), video_duration: float = 0.0, samples=None) -> ScreenReport:
     rep = ScreenReport()
     F = rep.findings
     wild = all_wild_levels(versions)
@@ -152,6 +152,28 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
             if res.impossible_at is not None:
                 f.time_s = sorted(obs, key=lambda o: o[0])[res.impossible_at][0]
             F.append(f)
+
+    # dégâts lus en combat
+    if samples:
+        from .battle_check import parse_battles, check_hits
+        stats_obs = {}
+        for nick, obs in obs_by_nick.items():
+            sp = nick_species.get(nick) or match_species(nick)
+            if sp:
+                stats_obs[nick] = [(t, lvl, st, sp) for t, lvl, st in sorted(obs, key=lambda o: o[0])]
+        hits = parse_battles(samples)
+        for h in hits:
+            who = (f"{g.sp_name(h.enemy_species)} adverse" if h.attacker == "enemy" and h.enemy_species
+                   else h.player_nick or "joueur")
+            dmg = ""
+            if h.attacker == "enemy" and h.hp_before is not None and h.hp_after is not None:
+                dmg = f" ({h.hp_before} → {h.hp_after} PV)"
+            elif h.attacker == "player" and h.bar_before is not None and h.bar_after is not None:
+                dmg = f" (barre {h.bar_before} → {h.bar_after} px)"
+            rep.timeline.append((h.t, f"Attaque : {who} utilise {g.data()['moves'][h.move]['name']}"
+                                 + (" — critique" if h.crit else "") + (" — raté" if h.missed else "") + dmg))
+        F.extend(check_hits(hits, stats_obs))
+        rep.timeline.sort(key=lambda x: x[0])
 
     n_enc = sum(1 for _, t in rep.timeline if t.startswith("Rencontre"))
     n_ko = sum(1 for _, t in rep.timeline if t.startswith("K.O."))

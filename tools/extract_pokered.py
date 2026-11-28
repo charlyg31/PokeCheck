@@ -1,6 +1,6 @@
 """Extrait les données Gen 1 des désassemblages pret/pokered et pret/pokeyellow.
 
-Usage : python tools/extract_pokered.py chemin/pokered chemin/pokeyellow
+Usage : python tools/extract_pokered.py chemin/pokered chemin/pokeyellow [chemin/pokered-fr]
 Produit pokecheck/data/gen1.json
 """
 import json
@@ -164,8 +164,9 @@ STATIC = [[30, "SNORLAX"], [50, "ARTICUNO"], [50, "ZAPDOS"], [50, "MOLTRES"], [7
 
 def main():
     red, yellow = sys.argv[1], sys.argv[2]
+    fr = sys.argv[3] if len(sys.argv) > 3 else None
     data = {
-        "source": "pret/pokered + pret/pokeyellow",
+        "source": "pret/pokered + pret/pokeyellow + einstein95/pokered-fr",
         "types_fr": TYPE_FR,
         "species": species(red),
         "moves": moves(red),
@@ -175,6 +176,10 @@ def main():
         "fishing": {"red": fishing(red), "blue": fishing(red), "yellow": fishing(yellow)},
         "static": STATIC,
     }
+    if fr:
+        names_fr = re.findall(r'li "([^"]+)"', read(fr, "data/moves/names.asm"))
+        for key, mv in data["moves"].items():
+            mv["fr"] = names_fr[mv["id"] - 1]
     here = os.path.dirname(os.path.abspath(__file__))
     out = os.path.join(here, "..", "pokecheck", "data", "gen1.json")
     os.makedirs(os.path.dirname(out), exist_ok=True)

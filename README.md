@@ -34,10 +34,16 @@ reprises de pokered). La zone de jeu est recalée automatiquement au pixel près
 - les K.O. et le Pokémon du joueur au moment du K.O. (pour la stat exp) ;
 - les level up et la boîte de stats, et l'écran de résumé (n° Pokédex, niveau, PV max, stats) :
   les DV sont vérifiés automatiquement ;
-- l'IGT affiché sur la carte dresseur et l'écran de sauvegarde, comparé à la durée de la vidéo.
+- l'IGT affiché sur la carte dresseur et l'écran de sauvegarde, comparé à la durée de la vidéo ;
+- les combats : attaques utilisées, coups critiques, ratés, changements de stats (+/-), Protection et
+  Mur Lumière, PV du joueur et barre de PV adverse. Chaque coup est recalculé : dégâts exacts pour les
+  attaques adverses (PV du joueur en chiffres), à ±1 pixel pour le premier coup porté à un Pokémon
+  adverse. Ce qui n'est pas visible à l'écran (badges, DV adverses) est testé dans toutes ses valeurs
+  pour ne jamais signaler un coup légitime.
 
 Tout est listé dans « Combats & DV → Lu à l'écran » et peut être envoyé au solveur de DV pour correction.
-Les textes sont reconnus en anglais (et en partie en français) ; les nombres dans toutes les langues.
+Les textes sont reconnus en anglais (pret/pokered) et en français (einstein95/pokered-fr, police avec
+accents et noms d'attaques français) ; les nombres dans toutes les langues.
 
 Un lien YouTube ou Twitch peut être analysé directement : la vidéo est téléchargée dans un dossier
 temporaire, les zones sont détectées automatiquement, et le fichier est supprimé quand on ouvre une
@@ -94,18 +100,17 @@ Les zones et les points de contrôle sont enregistrés à côté de la vidéo (`
 
 ## Prévu
 
-- Lecture des PV et des attaques pendant les combats pour vérifier les dégâts automatiquement
-- Rejeu sur émulateur des passages manipulés (intro, PNJ) pour vérifier le RNG
+- Rejeu de fichiers d'inputs d'émulateur (.bk2) pour vérifier le RNG des runs sur émulateur
 - Gen 2 et Gen 3
 
 ## Données
 
-La police (`gen1_font*.png`) vient de pret/pokered. `pokecheck/data/gen1.json` est généré par `python tools/extract_pokered.py chemin/pokered chemin/pokeyellow`
-à partir des dépôts pret/pokered et pret/pokeyellow.
+Les polices viennent de pret/pokered (`gen1_font.png`) et einstein95/pokered-fr (`gen1_font_fr.png`). `pokecheck/data/gen1.json` est généré par
+`python tools/extract_pokered.py chemin/pokered chemin/pokeyellow chemin/pokered-fr`.
 
 ## Tests
 
 `python tests/make_fake_run.py tests/fake_run.mp4` génère une fausse run truquée
 (splice, overlay décalé, passage copié) ; `python tests/run_core.py` l'analyse,
 `python tests/test_ocr.py` teste la lecture du timer, `python tests/test_gen1.py` le moteur Gen 1,
-`python tests/make_gb_run.py` + `python tests/test_screen.py` la lecture de l'écran du jeu.
+`python tests/make_gb_run.py [--fr]` + `python tests/test_screen.py` la lecture de l'écran du jeu.

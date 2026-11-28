@@ -36,6 +36,14 @@ for i in range(10):
     _CODES[0xF6 + i] = str(i)
 
 
+_CODES_FR = dict(_CODES)
+for i, c in enumerate("àèéùßçÄÖÜäöüëïâôûêî"):
+    _CODES_FR[0xBA + i] = c
+for i, c in enumerate(["c'", "d'", "j'", "l'", "m'", "n'", "p'", "s'", "'s", "t'", "u'", "y'"]):
+    _CODES_FR[0xD4 + i] = c
+_CODES_FR[0xE4] = "+"
+
+
 def _norm_tiles(t: np.ndarray):
     """t : (..., 64) -> tuiles centrées réduites + écart-type."""
     t = t.astype(np.float32)
@@ -46,19 +54,27 @@ def _norm_tiles(t: np.ndarray):
 
 
 class Font:
+    """Polices anglaise (pret/pokered) et française (einstein95/pokered-fr) réunies."""
     def __init__(self):
-        img = cv2.imread(os.path.join(DATA, "gen1_font.png"), cv2.IMREAD_GRAYSCALE)
         tiles, chars = [], []
-        for k in range(128):
-            code = 0x80 + k
-            if code not in _CODES:
+        for fn, codes in (("gen1_font.png", _CODES), ("gen1_font_fr.png", _CODES_FR)):
+            path = os.path.join(DATA, fn)
+            if not os.path.exists(path):
                 continue
-            r, c = divmod(k, 16)
-            t = img[r * 8:(r + 1) * 8, c * 8:(c + 1) * 8].reshape(-1)
-            if t.std() < 1:
-                continue
-            tiles.append(t)
-            chars.append(_CODES[code])
+            img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+            per_row = img.shape[1] // 8
+            for k in range(128):
+                code = 0x80 + k
+                if code not in codes or (k // per_row + 1) * 8 > img.shape[0]:
+                    continue
+                r, c = divmod(k, per_row)
+                t = img[r * 8:(r + 1) * 8, c * 8:(c + 1) * 8].reshape(-1)
+                if t.std() < 1:
+                    continue
+                if any(np.array_equal(t, u) and ch == codes[code] for u, ch in zip(tiles, chars)):
+                    continue
+                tiles.append(t)
+                chars.append(codes[code])
         self.chars = chars
         self.T, _ = _norm_tiles(np.array(tiles))
         self.digit_idx = np.array([i for i, c in enumerate(chars) if c.isdigit()])
@@ -76,10 +92,14 @@ def font() -> Font:
 
 @dataclass
 class Screen:
-    grid: list            # 18 chaînes de 20 caractères (' ' vide, '?' inconnu)
+    grid: list            # 18 chaînes de 20 caractères (' ' vide, '?' inconnu) — 1 caractère par case
     tiles: np.ndarray     # (18, 20, 64) normalisées
     std: np.ndarray       # (18, 20)
     conf: float           # confiance moyenne des caractères reconnus
+    cells: list = None    # 18 x 20 jetons (certaines tuiles valent 2 caractères : « l' », « 's »)
+
+    def text(self, row: int, c0: int = 0, c1: int = 20) -> str:
+        return "".join(self.cells[row][c0:c1]).strip() if self.cells else self.grid[row][c0:c1].strip()
 
 
 def to_gb(frame_bgr, rect) -> np.ndarray:
@@ -95,21 +115,23 @@ def read_screen(gb: np.ndarray, min_conf: float = 0.72) -> Screen:
     corr = tn.reshape(-1, 64) @ f.T.T                      # (360, N)
     best = corr.argmax(axis=1)
     bc = corr.max(axis=1)
-    rows, confs = [], []
+    rows, confs, cells = [], [], []
     for r in range(18):
-        s = ""
+        s, cl = "", []
         for c in range(20):
             k = r * 20 + c
             if sd[r, c] < 6:
-                s += " "
+                tok = " "
             elif bc[k] >= min_conf:
-                ch = f.chars[best[k]]
-                s += ch[-1] if len(ch) > 1 else ch
+                tok = f.chars[best[k]]
                 confs.append(bc[k])
             else:
-                s += "?"
+                tok = "?"
+            cl.append(tok)
+            s += tok[-1] if len(tok) > 1 and tok[-1] != "'" else tok[0]
         rows.append(s)
-    return Screen(rows, tn, sd, float(np.mean(confs)) if confs else 0.0)
+        cells.append(cl)
+    return Screen(rows, tn, sd, float(np.mean(confs)) if confs else 0.0, cells)
 
 
 def read_number(sc: Screen, row: int, c0: int, c1: int, min_conf: float = 0.7) -> Optional[int]:
@@ -153,7 +175,7 @@ def status_screen(sc: Screen):
     vals = [read_number(sc, r, 6, 8) for r in (10, 12, 14, 16)]
     if dex is None or not 1 <= dex <= 151 or lvl is None or not 2 <= lvl <= 100 or any(v is None for v in vals):
         return None
-    name = sc.grid[1][9:19].strip()
+    name = sc.text(1, 9, 19)
     st = dict(zip(("atk", "def", "spd", "spc"), vals))
     if hp_max:
         st["hp"] = hp_max
@@ -164,26 +186,49 @@ _IGT_RE = re.compile(r"(TIME|TEMPS|ZEIT|TIEMPO|TEMPO)\S*\s*(\d{1,3})\S(\d\d)")
 
 
 def igt(sc: Screen):
-    for row in sc.grid:
-        m = _IGT_RE.search(row)
+    for r in range(18):
+        m = _IGT_RE.search(sc.text(r))
         if m:
             return int(m.group(2)) * 3600 + int(m.group(3)) * 60
     return None
 
 
+def enemy_hp_pixels(gb: np.ndarray) -> Optional[int]:
+    """Pixels remplis de la barre de PV adverse (48 max) : tuiles 4 à 9 de la ligne 2."""
+    bar = gb[16:24, 32:80].astype(np.float32)
+    mid = bar[3:5].mean(axis=0)              # 2 lignes du milieu de la barre
+    edge = bar[[1, 6]].mean()                # bords de la barre (foncés)
+    bg = float(np.percentile(gb, 95))
+    if edge > bg - 40:
+        return None                           # pas de barre visible
+    thr = (bg + float(mid.min())) / 2 if mid.min() < bg - 40 else bg - 40
+    filled = mid < thr
+    # la barre se remplit depuis la gauche : on compte les pixels contigus
+    n = 0
+    for v in filled:
+        if not v:
+            break
+        n += 1
+    return n
+
+
 def text_event(sc: Screen):
-    l1 = sc.grid[14][1:19].strip()
-    l2 = sc.grid[16][1:19].strip()
-    m = re.match(r"^(?:Wild|Un)\s+(\S+)", l1)
-    if m and (l1.startswith("Wild") or "sauvage" in l1 + l2):
+    """Textes anglais (pret/pokered) et français (einstein95/pokered-fr)."""
+    l1 = sc.text(14, 1, 19)
+    l2 = sc.text(16, 1, 19)
+    m = re.match(r"^Wild\s+(\S+)", l1)
+    if m:
         return ("wild", m.group(1).rstrip("!"), None)
+    m = re.match(r"^Un\s+(\S+)", l1)                      # « Un X / sauvage apparaît! »
+    if m and l2.startswith("sauvage"):
+        return ("wild", m.group(1), None)
     m = re.match(r"^Enemy\s+(\S+)", l1)
     if m and l2.startswith("fainted"):
         return ("ko", m.group(1), None)
-    m = re.match(r"^(\S+)\s+ennemi", l1)
-    if m and "K.O" in l1 + l2:
+    m = re.match(r"^Le\s+(\S+)", l1)                      # « Le X / ennemi est K.O.! »
+    if m and l2.startswith("ennemi") and "K.O" in l2:
         return ("ko", m.group(1), None)
-    m1 = re.match(r"^(\S+)\s+(grew|monte)", l1)
+    m1 = re.match(r"^(\S+)\s+(grew|monte)", l1)            # « X monte / au niveau N! »
     m2 = re.search(r"(\d{1,3})", l2)
     if m1 and m2:
         return ("level", m1.group(1), int(m2.group(1)))
@@ -220,22 +265,24 @@ def refine_rect(path: str, rect, samples: int = 60, progress=None):
         return (e[0], e[1], e[2] - e[0], e[3] - e[1])
 
     x, y, w, h = (int(round(v)) for v in rect)
-    best = (x, y, x + w, y + h)          # bords gauche, haut, droit, bas : indépendants
+    best = (x, y, x + w, y + h)          # bords gauche, haut, droit, bas
     bs = score(to_rect(best))
-    for step in (6, 3, 2, 1):
-        improved = True
-        while improved:
-            improved = False
-            for k in range(4):
-                for sgn in (1, -1):
-                    cand = list(best)
-                    cand[k] += sgn * step
+    px = max(1, int(round(w / 160)))     # taille d'un pixel Game Boy dans la vidéo
+    # recherche grossière : haut+bas ensemble, puis gauche+droite ensemble (presque indépendants)
+    for rnd in range(2):
+        for pair in ((1, 3), (0, 2)):
+            center = best
+            for da in range(-4, 5):
+                for db in range(-4, 5):
+                    cand = list(center)
+                    cand[pair[0]] += da * px
+                    cand[pair[1]] += db * px
                     if cand[2] - cand[0] < 40 or cand[3] - cand[1] < 36:
                         continue
                     cand = tuple(cand)
                     sc = score(to_rect(cand))
                     if sc > bs:
-                        best, bs, improved = cand, sc, True
+                        best, bs = cand, sc
     # finition : recherche exhaustive à ±2 px sur les images qui contiennent du texte
     text_frames = [f for f in frames
                    if sum(ch not in " ?" for row in read_screen(to_gb(f, to_rect(best))).grid for ch in row) > 6]
@@ -265,7 +312,20 @@ class ScreenEvent:
     data: dict = field(default_factory=dict)
 
 
-def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lambda: False) -> list:
+@dataclass
+class Sample:
+    t: float
+    l1: str
+    l2: str
+    hud: str
+    p_hp: Optional[int]
+    p_max: Optional[int]
+    p_lv: Optional[int]
+    e_lv: Optional[int]
+    e_bar: Optional[int]
+
+
+def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lambda: False, samples=None) -> list:
     progress = progress or (lambda p, m: None)
     cap = cv2.VideoCapture(path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
@@ -283,11 +343,21 @@ def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lamb
             ok, f = cap.retrieve()
             if ok:
                 t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
-                sc = read_screen(to_gb(f, rect))
+                gbi = to_gb(f, rect)
+                sc = read_screen(gbi)
+                if samples is not None:
+                    l1 = sc.text(14, 1, 19)
+                    l2 = sc.text(16, 1, 19)
+                    php = read_number(sc, 10, 11, 13)
+                    pmax = read_number(sc, 10, 15, 17)
+                    if l1 or php is not None:
+                        samples.append(Sample(t, l1, l2, sc.text(7, 10, 20), php, pmax,
+                                              read_number(sc, 8, 15, 16), read_number(sc, 1, 5, 6),
+                                              enemy_hp_pixels(gbi)))
                 found = {}
                 te = text_event(sc)
                 if te:
-                    hud = sc.grid[7][10:20].strip()
+                    hud = sc.text(7, 10, 20)
                     found["text"] = (te, hud)
                 b = levelup_box(sc)
                 if b:

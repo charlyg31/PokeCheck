@@ -525,9 +525,10 @@ class VideoTab(QWidget):
                     progress(0.73, "Alignement sur la grille de l'écran Game Boy…")
                     rect = gbscreen.refine_rect(self.path, game)
                     screen_out["rect"] = rect
+                    smp = []
                     ev = gbscreen.scan_video(self.path, rect, progress=lambda p, m: progress(0.74 + 0.1 * p, m),
-                                             cancel=lambda: analyzer._cancel)
-                    rep = analyze_events(ev, versions, res.duration)
+                                             cancel=lambda: analyzer._cancel, samples=smp)
+                    rep = analyze_events(ev, versions, res.duration, smp)
                     screen_out["events"], screen_out["report"] = ev, rep
                     res.findings.extend(rep.findings)
                 except Exception as e:

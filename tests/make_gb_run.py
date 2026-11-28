@@ -3,15 +3,18 @@ import subprocess, sys
 import cv2, numpy as np
 sys.path.insert(0, ".")
 from pokecheck.core import gen1 as g
-from pokecheck.core.gbscreen import _CODES, DATA
-font = cv2.imread(DATA + "/gen1_font.png", 0)
+from pokecheck.core.gbscreen import _CODES, _CODES_FR, DATA
+FR = "--fr" in sys.argv
+font = cv2.imread(DATA + ("/gen1_font_fr.png" if FR else "/gen1_font.png"), 0)
+PER = font.shape[1] // 8
 rev = {}
-for code, ch in _CODES.items():
+for code, ch in (_CODES_FR if FR else _CODES).items():
     if len(ch) == 1 and ch not in rev:
         rev[ch] = code
 def tile(ch):
-    k = rev[ch] - 0x80; r, c = divmod(k, 16)
+    k = rev[ch] - 0x80; r, c = divmod(k, PER)
     return font[r*8:(r+1)*8, c*8:(c+1)*8]
+T = (lambda en, fr: fr if FR else en)
 def screen(texts, bg=None):
     s = np.full((144, 160), 255, np.uint8) if bg is None else bg.copy()
     for (col, row, txt) in texts:
@@ -31,17 +34,47 @@ se = g.statexp_from_kos([("PIDGEY", 1)])
 st5 = g.calc_stats("NIDORAN_M", 5, dvs, se)
 def r3(v): return f"{v:>3}"
 scenes = []
-scenes.append((0, 2, screen([(5, 1, "3"), (10, 7, "NIDORAN♂"), (1, 14, "Wild PIDGEY"), (1, 16, "appeared!")], battle_bg())))
-scenes.append((2, 4, screen([(10, 7, "NIDORAN♂"), (1, 14, "Enemy PIDGEY"), (1, 16, "fainted!")], battle_bg())))
-scenes.append((4, 5, screen([(10, 7, "NIDORAN♂"), (1, 14, "NIDORAN♂ grew"), (1, 16, "to level 5!")], battle_bg())))
-scenes.append((5, 7, screen([(11, 3, "ATTACK"), (15, 4, r3(st5["atk"])), (11, 5, "DEFENSE"), (15, 6, r3(st5["def"])),
-                            (11, 7, "SPEED"), (15, 8, r3(st5["spd"])), (11, 9, "SPECIAL"), (15, 10, r3(st5["spc"]))], battle_bg())))
+scenes.append((0, 2, screen([(5, 1, "3"), (10, 7, "NIDORAN♂"), (1, 14, T("Wild PIDGEY", "Un ROUCOOL")), (1, 16, T("appeared!", "sauvage apparaît!"))], battle_bg())))
+scenes.append((2, 4, screen([(10, 7, "NIDORAN♂"), (1, 14, T("Enemy PIDGEY", "Le ROUCOOL")), (1, 16, T("fainted!", "ennemi est K.O.!"))], battle_bg())))
+scenes.append((4, 5, screen([(10, 7, "NIDORAN♂"), (1, 14, T("NIDORAN♂ grew", "NIDORAN♂ monte")), (1, 16, T("to level 5!", "au niveau 5!"))], battle_bg())))
+scenes.append((5, 7, screen([(11, 3, T("ATTACK", "ATTAQUE")), (15, 4, r3(st5["atk"])), (11, 5, T("DEFENSE", "DEFENSE")), (15, 6, r3(st5["def"])),
+                            (11, 7, T("SPEED", "VITESSE")), (15, 8, r3(st5["spd"])), (11, 9, "SPECIAL"), (15, 10, r3(st5["spc"]))], battle_bg())))
 scenes.append((7, 9, screen([(9, 1, "NIDORAN♂"), (15, 2, "5"), (12, 4, f"{st5['hp']:>3}/{st5['hp']:>3}"), (3, 7, "032"),
                             (1, 9, "ATTACK"), (6, 10, r3(st5["atk"])), (1, 11, "DEFENSE"), (6, 12, r3(st5["def"])),
                             (1, 13, "SPEED"), (6, 14, r3(st5["spd"])), (1, 15, "SPECIAL"), (6, 16, r3(st5["spc"]))])))
-scenes.append((9, 11, screen([(2, 4, "NAME/RED"), (2, 6, "MONEY/"), (2, 8, "TIME/   0:12")])))
-scenes.append((20, 22, screen([(5, 1, "5"), (10, 7, "NIDORAN♂"), (1, 14, "Wild MEWTWO"), (1, 16, "appeared!")], battle_bg())))
-scenes.append((50, 52, screen([(2, 4, "NAME/RED"), (2, 6, "MONEY/"), (2, 8, "TIME/   0:15")])))
+scenes.append((9, 11, screen([(2, 4, "NAME/RED"), (2, 6, "MONEY/"), (2, 8, T("TIME/   0:12", "TEMPS/  0:12"))])))
+scenes.append((20, 22, screen([(5, 1, "5"), (10, 7, "NIDORAN♂"), (1, 14, T("Wild MEWTWO", "Un MEWTWO")), (1, 16, T("appeared!", "sauvage apparaît!"))], battle_bg())))
+scenes.append((50, 52, screen([(2, 4, "NAME/RED"), (2, 6, "MONEY/"), (2, 8, T("TIME/   0:15", "TEMPS/  0:15"))])))
+from pokecheck.core.gen1 import Side, damage_table, calc_stats
+P = st5
+e_dv = (7, 9, 5, 8)
+es = calc_stats("RATTATA", 3, e_dv)
+att = Side("RATTATA", 3, es["atk"], es["def"], es["spc"])
+dfn = Side("NIDORAN_M", 5, P["atk"], P["def"], P["spc"])
+legit = damage_table(att, dfn, "TACKLE")[(False, 240)]
+pl = Side("NIDORAN_M", 5, P["atk"], P["def"], P["spc"])
+en = Side("RATTATA", 3, es["atk"], es["def"], es["spc"])
+pd = damage_table(pl, en, "TACKLE")[(False, 230)]
+px_after = (es["hp"] - pd) * 48 // es["hp"]
+print("dégâts légitimes", legit, "joueur", pd, "px", px_after)
+def bscreen(texts, hp, bar):
+    sc = screen(texts + [(5, 1, "3"), (10, 7, "NIDORAN♂"), (15, 8, "5"), (11, 10, f"{hp:>3}/{P['hp']:>3}")], battle_bg())
+    sc[16:24, 32:80] = 255
+    sc[17, 32:80] = 0; sc[22, 32:80] = 0
+    sc[19:21, 32:32 + bar] = 40
+    return sc
+h1 = P["hp"] - legit
+h2 = h1 - 9 if h1 - 9 > 0 else 1
+scenes += [
+    (24, 26, bscreen([(1, 14, T("Wild RATTATA", "Un RATTATA")), (1, 16, T("appeared!", "sauvage apparaît!"))], P["hp"], 48)),
+    (26, 27, bscreen([(1, 14, T("Enemy RATTATA", "RATTATA ennemi")), (1, 16, T("used TACKLE!", "lance CHARGE!"))], P["hp"], 48)),
+    (27, 29, bscreen([(1, 14, T("Enemy RATTATA", "RATTATA ennemi")), (1, 16, T("used TACKLE!", "lance CHARGE!"))], h1, 48)),
+    (29, 30, bscreen([(1, 14, "NIDORAN♂"), (1, 16, T("used TACKLE!", "lance CHARGE!"))], h1, 48)),
+    (30, 32, bscreen([(1, 14, "NIDORAN♂"), (1, 16, T("used TACKLE!", "lance CHARGE!"))], h1, px_after)),
+    (32, 33, bscreen([(1, 14, T("Enemy RATTATA", "RATTATA ennemi")), (1, 16, T("used TACKLE!", "lance CHARGE!"))], h1, px_after)),
+    (33, 35, bscreen([(1, 14, T("Enemy RATTATA", "RATTATA ennemi")), (1, 16, T("used TACKLE!", "lance CHARGE!"))], h2, px_after)),
+]
+
 def gb_at(t):
     for a, b, s in scenes:
         if a <= t < b: return s
@@ -51,7 +84,7 @@ def gb_at(t):
 W, H, FPS, DUR = 1280, 720, 30, 60
 X, Y = 100, 60
 cmd = ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-       "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", sys.argv[1] if len(sys.argv) > 1 else "tests/gb_run.mp4"]
+       "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", [a for a in sys.argv[1:] if not a.startswith("--")][0] if len(sys.argv) > 1 else "tests/gb_run.mp4"]
 p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
 for i in range(DUR * FPS):
     f = np.full((H, W, 3), 30, np.uint8)
