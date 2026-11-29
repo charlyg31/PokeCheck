@@ -97,6 +97,7 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
         rep = analyze_events(ev, versions, res.duration, smp, path, regions.game, nicknames)
         findings += rep.findings
         out["timeline"] = [[t, txt] for t, txt in rep.timeline]
+        out["screen_quality"] = rep.quality
         if rep.rng is not None and rep.rng.crits:
             from .rng_track import crit_chart_png, crit_stats
             out["charts"]["crits"] = base64.b64encode(crit_chart_png(rep.rng.crits)).decode()
@@ -118,6 +119,10 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
         findings += reuse_findings(segs, "", True)
     out["findings"] = [f.to_dict() for f in findings]
     out["score"], out["label"] = suspicion_score(findings)
+    try:
+        out["evidence"] = evidence_images(path, regions.game, findings)
+    except Exception:
+        out["evidence"] = []
     out["analysis_seconds"] = round(time.time() - t0, 1)
     progress(1.0, f"Analyse terminée en {fmt_time(out['analysis_seconds'])}")
     return out
@@ -129,3 +134,53 @@ def _overlap(a, b):
     ax, ay, aw, ah = a
     bx, by, bw, bh = b
     return not (ax + aw <= bx or bx + bw <= ax or ay + ah <= by or by + bh <= ay)
+
+
+def _jpeg_b64(img, width: int) -> str:
+    import cv2
+    h, w = img.shape[:2]
+    if w > width:
+        img = cv2.resize(img, (width, int(h * width / w)), interpolation=cv2.INTER_AREA)
+    elif w < width // 2:                       # petit écran : agrandi sans flou
+        k = max(1, width // (2 * w))
+        img = cv2.resize(img, (w * k, h * k), interpolation=cv2.INTER_NEAREST)
+    ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+    return base64.b64encode(buf.tobytes()).decode() if ok else ""
+
+
+def evidence_images(path: str, game_rect, findings: list, limit: int = 10) -> list:
+    """Captures avant / après pour les moments à voir, à mettre à côté de chaque point (site, rapport).
+    Écran du jeu seul pour ce qui vient de l'écran ; image entière pour une coupure ou une webcam."""
+    import cv2
+    pts = [f for f in findings if f.severity >= 1 and f.time_s is not None]
+    pts.sort(key=lambda f: (-f.severity, f.time_s))
+    pts = pts[:limit]
+    if not pts:
+        return []
+    cap = cv2.VideoCapture(path)
+    W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    out = []
+    for f in pts:
+        on_screen = f.source in ("écran", "rng") and game_rect
+        after = 1.6 if f.kind.startswith("auto_damage") else (
+            (f.end_s - f.time_s + 0.2) if f.end_s and 0 < f.end_s - f.time_s < 3 else 0.3)
+        imgs = []
+        for dt in (-0.3, after):
+            cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, f.time_s + dt) * 1000)
+            ok, fr = cap.read()
+            if not ok or fr is None:
+                continue
+            if on_screen:
+                x, y, w, h = [float(v) for v in game_rect]
+                x0, y0 = max(0, int(x)), max(0, int(y))
+                x1, y1 = min(W, int(x + w)), min(H, int(y + h))
+                if x1 - x0 < 16 or y1 - y0 < 16:
+                    continue
+                imgs.append(_jpeg_b64(fr[y0:y1, x0:x1], 360))
+            else:
+                imgs.append(_jpeg_b64(fr, 480))
+        if imgs:
+            out.append({"t": round(f.time_s, 2), "kind": f.kind, "title": f.title, "after_s": round(after, 2),
+                        "images": [i for i in imgs if i]})
+    cap.release()
+    return out

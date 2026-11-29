@@ -57,11 +57,26 @@ en = Side("RATTATA", 3, es["atk"], es["def"], es["spc"])
 pd = damage_table(pl, en, "TACKLE")[(False, 230)]
 px_after = (es["hp"] - pd) * 48 // es["hp"]
 print("dégâts légitimes", legit, "joueur", pd, "px", px_after)
+BFONT = cv2.imread(DATA + "/gen1_font_battle.png", 0)
+def btile(code):
+    k = code - 0x62; r, c = divmod(k, BFONT.shape[1] // 8)
+    t = BFONT[r*8:(r+1)*8, c*8:(c+1)*8].copy()
+    t[(t > 64) & (t < 200)] = 85              # gris foncé du remplissage (palette Game Boy)
+    return t
+def hp_bar(sc, col, row, px):
+    """Barre de PV comme le jeu (pret/pokered DrawHPBar) : « HP: », embout, 6 tuiles, embout."""
+    y = row * 8
+    sc[y:y+8, col*8:(col+1)*8] = btile(0x71)
+    sc[y:y+8, (col+1)*8:(col+2)*8] = btile(0x62)
+    for k in range(6):
+        fill = max(0, min(8, px - 8 * k))
+        sc[y:y+8, (col+2+k)*8:(col+3+k)*8] = btile(0x63 + fill)
+    sc[y:y+8, (col+8)*8:(col+9)*8] = btile(0x6d)
 def bscreen(texts, hp, bar):
     sc = screen(texts + [(5, 1, "3"), (10, 7, "NIDORAN♂"), (15, 8, "5"), (11, 10, f"{hp:>3}/{P['hp']:>3}")], battle_bg())
-    sc[16:24, 32:80] = 255
-    sc[17, 32:80] = 0; sc[22, 32:80] = 0
-    sc[19:21, 32:32 + bar] = 40
+    hp_bar(sc, 2, 2, bar)
+    php = hp * 48 // P["hp"]
+    hp_bar(sc, 10, 9, 1 if (hp > 0 and php == 0) else php)
     return sc
 h1 = P["hp"] - legit
 h2 = h1 - 9 if h1 - 9 > 0 else 1

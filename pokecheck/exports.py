@@ -89,6 +89,10 @@ def report_text(res: dict, disclaimer: str) -> str:
         add("Seules la vidéo et l'historique du runner ont été analysés.")
         add("")
     add(f"Vidéo : {fmt_time(a.get('duration') or 0)[:-3]} à {a.get('fps', 0):.0f} images/s.")
+    q = a.get("screen_quality") or {}
+    if q.get("score") is not None:
+        from .core.reliability import describe
+        add("Fiabilité de la lecture de l'écran : " + describe(q) + ".")
     add("")
 
     findings = a.get("findings", [])

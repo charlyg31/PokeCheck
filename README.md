@@ -117,6 +117,26 @@ reprises de pokered). La zone de jeu est recalée automatiquement au pixel près
   adverse. Ce qui n'est pas visible à l'écran (badges, DV adverses) est testé dans toutes ses valeurs
   pour ne jamais signaler un coup légitime.
 
+Les barres de PV sont lues avec leur forme exacte (pret/pokered `DrawHPBar`, tuiles de
+`font_battle_extra.png` : bords noirs aux lignes 2 et 5, remplissage aux lignes 3-4), directement dans la vidéo
+suréchantillonnée 8 fois, au sous-pixel près. Sur 800 barres de test (écran de 1,3 à 5 fois la taille d'origine,
+flou, compression forte, palettes Game Boy, DMG, Super Game Boy et couleurs, cadrage décalé d'un demi-pixel),
+100 % sont lues, toutes à 1 pixel près, et aucune barre n'est inventée sur un écran qui n'en a pas.
+
+### 🛡️ Fiabilité
+Rien de ce qui vient de l'écran n'est pris pour argent comptant :
+- les PV chiffrés du joueur doivent donner exactement la barre affichée (`hp × 48 ÷ max` pixels) ;
+  un chiffre mal lu est rejeté ;
+- une valeur n'est retenue qu'après plusieurs lectures identiques (au moins 3 après un coup) ;
+- les stats du joueur ne servent qu'au même niveau et à la même espèce que pendant le coup ;
+- si une bonne partie des coups paraît impossible, c'est la lecture qui se trompe, pas le jeu : ces coups
+  sont mis en info et le rapport le dit ;
+- chaque run reçoit une **note de fiabilité de la lecture** (0-100) : valeurs qui « scintillent » sur une seule
+  lecture, caractères illisibles dans les textes, accord PV / barre. En dessous de 85 aucun point tiré de
+  l'écran ne peut être « À regarder de près », en dessous de 65 il reste une simple remarque ;
+- chaque moment à voir est accompagné d'une capture de l'écran juste avant et juste après, sur le site
+  et dans le rapport, pour vérifier d'un coup d'œil.
+
 Tout est listé dans « Combats & DV → Lu à l'écran » et peut être envoyé au solveur de DV pour correction.
 Les textes sont reconnus en anglais (pret/pokered) et en français (einstein95/pokered-fr, police avec
 accents et noms d'attaques français) ; les nombres dans toutes les langues.
@@ -215,6 +235,8 @@ Les polices viennent de pret/pokered (`gen1_font.png`) et einstein95/pokered-fr 
 `python tools/extract_pokered.py chemin/pokered chemin/pokeyellow chemin/pokered-fr`.
 
 ## Tests
+
+`python3 tests/run_all.py` lance tout et affiche un tableau (`--rapide` : sans les vidéos, moins d'une minute).
 
 `python tests/make_fake_run.py tests/fake_run.mp4` génère une fausse run truquée
 (splice, overlay décalé, passage copié) ; `python tests/run_core.py` l'analyse,

@@ -66,6 +66,7 @@ class ScreenReport:
     igt_points: list = field(default_factory=list)
     dv: dict = field(default_factory=dict)            # surnom -> (espèce, DVResult, observations)
     rng: object = None                                 # rng_track.RngReport
+    quality: dict = field(default_factory=dict)        # fiabilité de la lecture (reliability.reading_quality)
 
 
 def analyze_events(events: list, versions=("red", "blue"), video_duration: float = 0.0, samples=None,
@@ -252,7 +253,10 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
                 dmg = f" (barre {h.bar_before} → {h.bar_after} px)"
             rep.timeline.append((h.t, f"Attaque : {who} utilise {g.data()['moves'][h.move]['name']}"
                                  + (" — critique" if h.crit else "") + (" — raté" if h.missed else "") + dmg))
-        F.extend(check_hits(hits, stats_obs, nicks))
+        # la barre de PV du joueur est-elle lisible sur cette vidéo ? Si oui, chaque PV lu doit la confirmer
+        with_hp = [x for x in (samples or []) if x.p_hp is not None]
+        bar_ok = sum(1 for x in with_hp if getattr(x, "p_bar", None) is not None) >= 0.3 * max(1, len(with_hp))
+        F.extend(check_hits(hits, stats_obs, nicks, require_verified=bar_ok and len(with_hp) >= 20))
         rep.timeline.sort(key=lambda x: x[0])
         from .rng_track import track
         rep.rng = track(hits, nicks, stats_obs, rep.dv)
@@ -286,6 +290,20 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
             except Exception as ex:
                 F.append(Finding("rng", "dsum_error", 0, "Suivi du DSum impossible", str(ex)))
 
+    # fiabilité de la lecture : plafonne la gravité de ce qui vient de l'écran
+    if samples:
+        from .reliability import reading_quality, max_severity, describe
+        q = reading_quality(samples)
+        rep.quality = q
+        cap = max_severity(q["score"])
+        capped = 0
+        for f in F:
+            if f.source in ("écran", "rng") and f.severity > cap:
+                f.severity = cap
+                capped += 1
+        F.append(Finding("écran", "screen_quality", 1 if q["score"] < 65 else 0, "Fiabilité de la lecture de l'écran",
+                         describe(q) + "." + (f" {capped} point(s) ramené(s) au niveau {cap} : la lecture n'est pas "
+                                              "assez sûre pour en tirer une alerte plus forte." if capped else "")))
     n_enc = sum(1 for _, t in rep.timeline if t.startswith("Rencontre"))
     n_ko = sum(1 for _, t in rep.timeline if t.startswith("K.O."))
     F.append(Finding("écran", "screen_summary", 0, "Lecture de l'écran du jeu",

@@ -42,8 +42,23 @@ assert not [f for f in F if f.kind == "auto_damage_impossible"], [f.detail for f
 # 4) vraie anomalie au bon niveau : toujours signalée
 es = g.calc_stats("WEEDLE", 4, (8, 8, 8, 8))
 seq = [S(500, "Wild WEEDLE", "appeared!", p_lv=10, e_lv=4, e_bar=48), S(500.2, "", "", p_lv=10, e_bar=48),
-       S(502, "N", "used HORN ATTACK!", p_lv=10, e_bar=48), S(502.6, "", "", p_lv=10, e_bar=46),
-       S(502.8, "", "", p_lv=10, e_bar=46), S(506, "Enemy WEEDLE", "used STRING SHOT!", p_lv=10, e_bar=46)]
+       S(502, "N", "used HORN ATTACK!", p_lv=10, e_bar=48)] + \
+      [S(502.6 + 0.2 * k, "", "", p_lv=10, e_bar=46) for k in range(5)] + \
+      [S(506, "Enemy WEEDLE", "used STRING SHOT!", p_lv=10, e_bar=46)]
 F = check_hits(parse_battles(seq), obs)
 assert [f for f in F if f.kind == "auto_damage_impossible"], "un Horn Attack qui n'enlève que 2 px doit être signalé"
 print("ok")
+
+# 5) PV lus qui ne collent pas à la barre du joueur (chiffre mal lu) : ignorés
+st = g.calc_stats("NIDORAN_M", 10, (12, 10, 11, 10))
+mx = st["hp"]
+def P(t, hp, bar, l1="", l2=""):
+    return S(t, l1, l2, p_lv=10, p_hp=hp, e_lv=4, e_bar=48, **{}) if False else \
+        SimpleNamespace(t=t, l1=l1, l2=l2, hud="N", p_lv=10, p_hp=hp, p_max=mx, p_bar=bar, e_bar=48, e_lv=4)
+from pokecheck.core.gbscreen import hp_to_pixels
+seq = [P(600, mx, 48, "Wild WEEDLE", "appeared!"), P(600.2, mx, 48), P(601, mx, 48, "Enemy WEEDLE", "used POISON STING!")]
+seq += [P(601.6 + 0.2 * k, 8, hp_to_pixels(mx - 3, mx)) for k in range(5)]      # « 8 » lu, barre = mx-3
+seq += [P(603, mx - 3, hp_to_pixels(mx - 3, mx), "N", "used HORN ATTACK!")]
+hits = parse_battles(seq)
+assert hits[0].hp_after != 8, hits[0]
+print("PV contre-vérifiés par la barre : ok")

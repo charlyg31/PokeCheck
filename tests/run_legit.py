@@ -8,3 +8,6 @@ t0 = time.time(); res = VideoAnalyzer(p, reg, analyze_audio=False).run(); print(
 c = collections.Counter((f.kind, f.severity) for f in res.findings); print(dict(c))
 for f in [f for f in res.findings if f.severity >= 1][:8]: print(" ", f.severity, f.kind, fmt_time(f.time_s), f.detail[:120])
 print("score", suspicion_score(res.findings))
+bad = [f for f in res.findings if f.severity >= 2]
+assert not bad, "fausse alerte sur une run propre : " + "; ".join(f.title for f in bad)
+print("ok")

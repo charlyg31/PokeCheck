@@ -15,8 +15,14 @@ print("analyse", round(time.time()-t0,1), "s", res.frame_count, res.fps, fmt_tim
 for f in res.findings: print(f.severity, f.kind, fmt_time(f.time_s), fmt_time(f.end_s), f.title, "|", f.detail[:110])
 fp = fingerprint(p, reg.game)
 segs = find_reuse(fp, fp, same=True, min_seconds=5)
-for f in reuse_findings(segs, "", True): print(f.severity, f.kind, fmt_time(f.time_s), f.detail[:120])
+reuse = reuse_findings(segs, "", True)
+for f in reuse: print(f.severity, f.kind, fmt_time(f.time_s), f.detail[:120])
 cps=[Checkpoint(20,"timer",20),Checkpoint(35,"timer",40)]
-for f in analyze_checkpoints(cps): print(f.severity, f.kind, f.detail)
+cpf = analyze_checkpoints(cps)
+for f in cpf: print(f.severity, f.kind, f.detail)
 open("tests/report.html","w").write(build_html(res.findings, {"Vidéo": p}, p))
 print(suspicion_score(res.findings))
+kinds = {(f.kind) for f in res.findings + reuse + cpf if f.severity >= 2}
+for need in ("splice", "reuse", "timer_drift"):
+    assert need in kinds, f"triche non détectée : {need} (trouvé : {sorted(kinds)})"
+print("ok")

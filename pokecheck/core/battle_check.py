@@ -68,6 +68,10 @@ class Hit:
     bar_after: Optional[int] = None
     enemy_fresh: bool = False
     acc_tainted: bool = False    # précision / esquive modifiée pendant ce combat
+    hp_after_n: int = 0          # nombre de lectures consécutives identiques des PV après le coup
+    bar_after_n: int = 0         # idem pour la barre adverse
+    hp_verified: bool = False    # PV chiffrés confirmés par la barre de PV du joueur (avant et après)
+    hp_verified_before: bool = False
 
 
 def _same_name(a: str, b: str) -> bool:
@@ -114,12 +118,25 @@ def parse_battles(samples: list) -> list:
             hits.append(pending)
         pending = None
 
+    stable_ok = False
     for s in samples:
-        # PV stables (même valeur deux fois de suite)
-        if s.p_hp is not None:
-            if s.p_hp == last_hp:
-                stable_hp = s.p_hp
-            last_hp = s.p_hp
+        # PV chiffrés : rejetés s'ils dépassent le maximum ou ne collent pas à la barre de PV du joueur
+        # (le jeu affiche hp * 48 // max pixels) ; gardés s'ils sont stables deux lectures de suite
+        php, verified = s.p_hp, False
+        pmax, pbar = getattr(s, "p_max", None), getattr(s, "p_bar", None)
+        if php is not None and pmax:
+            if php > pmax:
+                php = None
+            elif pbar is not None:
+                from .gbscreen import hp_to_pixels
+                if abs(hp_to_pixels(php, pmax) - pbar) <= 1:
+                    verified = True
+                else:
+                    php = None
+        if php is not None:
+            if php == last_hp:
+                stable_hp, stable_ok = php, verified
+            last_hp = php
         if s.e_bar is not None:
             if s.e_bar == last_bar:
                 stable_bar = s.e_bar
@@ -134,8 +151,13 @@ def parse_battles(samples: list) -> list:
             st["nick"] = norm(s.hud) or s.hud
         if pending is not None:
             if pending.attacker == "enemy" and stable_hp is not None and s.t - pending.t > 0.3:
+                if php is not None and php == stable_hp:
+                    pending.hp_after_n = pending.hp_after_n + 1 if pending.hp_after == stable_hp else 1
+                    pending.hp_verified = pending.hp_verified_before and stable_ok
                 pending.hp_after = stable_hp
             if pending.attacker == "player" and stable_bar is not None and bar_t > pending.t + 0.3:
+                if s.e_bar is not None and s.e_bar == stable_bar:
+                    pending.bar_after_n = pending.bar_after_n + 1 if pending.bar_after == stable_bar else 1
                 pending.bar_after = stable_bar     # seulement une barre relue après le coup
             if s.t - pending.t > 8:
                 finish()
@@ -186,6 +208,7 @@ def parse_battles(samples: list) -> list:
                               dict(st["p_stages"]), dict(st["e_stages"]), dict(st["p_scr"]), dict(st["e_scr"]),
                               hp_before=stable_hp, bar_before=(stable_bar if s.t - bar_t < 2.0 else None),
                               enemy_fresh=st["fresh"] and not enemy, acc_tainted=st["acc"])
+                pending.hp_verified_before = stable_ok
                 if not enemy:
                     st["fresh"] = False
         elif any(c in l1 + " " + l2 for c in INTERRUPT):
@@ -224,6 +247,7 @@ def parse_battles(samples: list) -> list:
                               st["nick"], st["p_lv"], dict(st["p_stages"]), dict(st["e_stages"]),
                               dict(st["p_scr"]), dict(st["e_scr"]), hp_before=stable_hp, bar_before=(stable_bar if s.t - bar_t < 2.0 else None),
                               enemy_fresh=st["fresh"], acc_tainted=st["acc"])
+                pending.hp_verified_before = stable_ok
                 if not enemy:
                     st["fresh"] = False
         both = l1 + " " + l2
@@ -267,7 +291,7 @@ def _adj(st, key, delta):
     return max(-6, min(6, st[key] + delta))
 
 
-def check_hits(hits: list, observations: dict, species_at=None) -> list:
+def check_hits(hits: list, observations: dict, species_at=None, require_verified: bool = False) -> list:
     """observations : surnom -> [(t, niveau, stats, espèce)] ; species_at(surnom, t) : espèce à ce moment.
 
     Un coup n'est déclaré impossible que s'il l'est aussi avec une marge pour ce que la lecture de l'écran a pu
@@ -369,6 +393,10 @@ def check_hits(hits: list, observations: dict, species_at=None) -> list:
             obs = h.hp_before - h.hp_after
             if obs <= 0:
                 continue
+            # PV après le coup lus au moins 3 fois de suite (2 si K.O., l'écran change vite), et confirmés par
+            # la barre de PV du joueur quand la vidéo permet de la lire
+            if h.hp_after_n < (2 if h.hp_after == 0 else 3) or (require_verified and not h.hp_verified):
+                continue
             ok, rng = enemy_hit_ok(False)
             if rng is None:
                 continue
@@ -384,6 +412,8 @@ def check_hits(hits: list, observations: dict, species_at=None) -> list:
         elif h.attacker == "player" and h.enemy_fresh and h.bar_before == 48 and h.bar_after is not None \
                 and h.bar_after < 48:
             # un coup qui touche enlève toujours au moins 1 pixel : une barre restée pleine n'a pas été relue
+            if h.bar_after_n < (2 if h.bar_after == 0 else 3):
+                continue
             ok, any_calc = player_hit_ok(False)
             if not any_calc:
                 continue
@@ -395,6 +425,17 @@ def check_hits(hits: list, observations: dict, species_at=None) -> list:
                                  f"Lu à l'écran à {fmt_time(h.t)} : la barre de PV adverse passe de 48 à "
                                  f"{h.bar_after} pixels{' sur un coup critique' if h.crit else ''}, ce qu'aucun DV "
                                  "adverse ni jet de dégâts ne permet, même avec une baisse de stat non lue. À vérifier image par image.", h.t))
+    if impossible >= 3 and impossible > 0.15 * checked:
+        # une vraie triche donne quelques coups impossibles, pas une bonne partie d'entre eux : c'est la lecture
+        # de l'écran (cadrage, palette, résolution) qui est en cause
+        for f in F:
+            if f.kind == "auto_damage_impossible":
+                f.severity = 0
+                f.title = f.title.replace("Dégâts impossibles", "Dégâts incohérents (lecture douteuse)")
+        F.append(Finding("écran", "auto_damage_unreliable", 1, "Vérification des dégâts non concluante",
+                         f"{impossible} coups sur {checked} ne collent pas aux formules du jeu : bien trop pour une "
+                         "triche, c'est la lecture de l'écran qui se trompe sur cette vidéo (cadrage, palette, "
+                         "résolution). Ces coups sont gardés en info, sans valeur de preuve."))
     if checked:
         F.append(Finding("écran", "auto_damage_summary", 0, "Dégâts vérifiés automatiquement",
                          f"{checked} coup(s) vérifié(s) à partir de l'écran, {impossible} impossible(s)."))

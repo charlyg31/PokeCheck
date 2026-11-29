@@ -116,6 +116,10 @@ details{margin-top:8px}details summary{cursor:pointer;color:var(--l2);font-weigh
 .log .px{display:inline-block;width:86px;color:var(--l2)}
 .warn{border-left:6px solid var(--amb);background:#e9e2cf;padding:10px 14px;border-radius:0 10px 10px 0;font-size:14px;max-width:90ch;margin:0 0 26px}
 .back{display:inline-block;margin:22px 0 8px;font-weight:700}
+.ev{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 2px}
+.ev figure{margin:0;flex:1 1 110px;max-width:240px}.ev img{display:block;width:100%;height:auto;image-rendering:pixelated;
+ border:2px solid var(--l2);border-radius:6px}
+.ev figcaption{font-size:12px;color:var(--mut);margin-top:3px}
 .dl{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:0 0 18px}
 .dl a,.dl button{font:600 14px 'Atkinson Hyperlegible',sans-serif;color:var(--l3);background:transparent;cursor:pointer;
  border:2px solid var(--l2);border-radius:10px;padding:7px 14px;text-decoration:none;display:inline-flex;gap:8px;align-items:center}
@@ -431,7 +435,7 @@ def build_site(folder: str = "pokecheck_resultats", top: int = 100):
     runs += [d["run"] for rid, d in results.items() if rid not in known]
     for rid, res in results.items():
         with open(os.path.join(out, "runs", f"{rid}.html"), "w", encoding="utf-8") as f:
-            f.write(_run_page(res))
+            f.write(_run_page(res, os.path.join(out, "runs", "img")))
     exp = write_exports(out, runs, results, DISCLAIMER)
     downloads = (f'<div class="dl"><a href="{DL_DIR}/{ZIP_NAME}" download>{DL_ICON}Tous les comptes rendus '
                  f'<small>.zip, {exp["n"]} run{"s" if exp["n"] > 1 else ""}, {human_size(exp["zip"])}</small></a>'
@@ -546,7 +550,31 @@ function q(v){{v=v.toLowerCase();document.querySelectorAll('tr[data-q]').forEach
     return out
 
 
-def _run_page(res):
+def _evidence_html(res, p, img_dir):
+    """Captures avant / après d'un moment, écrites en fichiers à côté de la page."""
+    if not img_dir or p.get("time_s") is None:
+        return ""
+    ev = next((e for e in (res.get("analysis") or {}).get("evidence") or []
+               if e.get("kind") == p.get("kind") and abs(e.get("t", -1e9) - p["time_s"]) < 0.06), None)
+    if not ev:
+        return ""
+    import base64
+    os.makedirs(img_dir, exist_ok=True)
+    figs = []
+    for j, b64 in enumerate(ev.get("images") or []):
+        name = f'{res["run"]["id"]}_{int(round(ev["t"] * 100))}_{j}.jpg'
+        try:
+            with open(os.path.join(img_dir, name), "wb") as fh:
+                fh.write(base64.b64decode(b64))
+        except Exception:
+            continue
+        cap = "juste avant" if j == 0 else "juste après"
+        figs.append(f'<figure><a href="img/{name}" target="_blank" rel="noopener"><img src="img/{name}" '
+                    f'alt="Écran {cap} ({fmt_time(p["time_s"])[:-3]})" loading="lazy"></a><figcaption>{cap}</figcaption></figure>')
+    return f'<div class="ev">{"".join(figs)}</div>' if figs else ""
+
+
+def _run_page(res, img_dir=None):
     r = res["run"]
     a = res.get("analysis") or {}
     video = r.get("video") or ""
@@ -587,7 +615,7 @@ def _run_page(res):
         items = "".join(
             f'<li><div class="t">{_tlink(video, p.get("time_s"))}</div>'
             f'<div><h3><span class="tag {LEVELS[p["severity"]][1]}">{LEVELS[p["severity"]][0]}</span>{E(p["title"])}</h3>'
-            f'<p>{E(p["detail"])}</p></div></li>' for p in pts)
+            f'<p>{E(p["detail"])}</p>{_evidence_html(res, p, img_dir)}</div></li>' for p in pts)
         body.append(f'<section class="blk"><h2>Moments à regarder</h2><p class="sub">Classés dans l\'ordre de la vidéo.</p>'
                     f'<ul class="pts">{items}</ul></section>')
     else:
@@ -602,6 +630,9 @@ def _run_page(res):
     cards = [(cnt("enc"), "rencontres comparées aux tables du jeu"), (dmg_n, "coups dont les dégâts ont été recalculés"),
              (cnt("lvl"), "relevés de stats (level up, résumé)"), (cnt("igt"), "IGT comparés à la durée de la vidéo"),
              (f"{luck:+.1f}" if luck is not None else "—", "indice de chance (0 = moyenne)")]
+    q = a.get("screen_quality") or {}
+    if q.get("score") is not None:
+        cards.insert(0, (f"{q['score']}", f"fiabilité de la lecture de l'écran sur 100 ({q.get('level', '')})"))
     body.append('<section class="blk"><h2>Ce qui a été vérifié</h2><div class="checks">' +
                 "".join(f"<div><b>{v}</b><span>{E(t)}</span></div>" for v, t in cards) + '</div></section>')
     if rngs.get("windows"):

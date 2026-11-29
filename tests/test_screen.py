@@ -9,3 +9,8 @@ t0 = time.time(); ev = scan_video(p, r, samples=smp); print("scan", round(time.t
 rep = analyze_events(ev, ("red", "blue"), 60, smp, p, r)
 for t, txt in rep.timeline: print(" ", fmt_time(t), txt)
 for f in rep.findings: print(f.severity, f.kind, f.title, "|", f.detail[:140])
+kinds = {f.kind for f in rep.findings if f.severity >= 2}
+for need in ("igt_drift", "auto_encounter_impossible", "auto_damage_impossible"):
+    assert need in kinds, f"triche plantée non détectée : {need} (trouvé : {sorted(kinds)})"
+assert rep.quality.get("score", 0) >= 85, rep.quality
+print("ok")

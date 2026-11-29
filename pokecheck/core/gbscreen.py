@@ -223,32 +223,118 @@ def igt(sc: Screen):
     return None
 
 
-def enemy_hp_pixels(gb: np.ndarray) -> Optional[int]:
-    """Pixels remplis de la barre de PV adverse (48 max) : tuiles 4 à 9 de la ligne 2."""
-    bg = float(np.percentile(gb, 95))
-    dark = float(np.percentile(gb, 3))
-    contrast = max(bg - dark, 1.0)
-    # l'écran peut être décalé d'un pixel (petit écran, cadrage au pixel près) : on cherche la barre à ±1
+def gb_region(frame_bgr, rect, gx: float, gy: float, gw: int, gh: int, up: int = 8) -> np.ndarray:
+    """Morceau de l'écran Game Boy (en pixels GB) suréchantillonné `up` fois, pris directement dans la vidéo :
+    garde la précision sous-pixel que l'image réduite à 160 x 144 perd."""
+    x, y, w, h = [float(v) for v in rect]
+    g = frame_bgr if frame_bgr.ndim == 2 else cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+    sx, sy = w / (160 * up), h / (144 * up)
+    M = np.float32([[sx, 0, x + gx * w / 160 + sx / 2 - 0.5], [0, sy, y + gy * h / 144 + sy / 2 - 0.5]])
+    return cv2.warpAffine(g, M, (gw * up, gh * up), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                          borderMode=cv2.BORDER_CONSTANT, borderValue=255)
+
+
+def _bar_from_strip(st: np.ndarray, U: int) -> Optional[int]:
+    """`st` : bande de 10 lignes GB (de y0-1 à y0+9) sur les 48 pixels de la barre, suréchantillonnée U fois.
+
+    Forme exacte (pret/pokered, DrawHPBar et gfx/font/font_battle_extra.png) : « HP: », un embout, 6 tuiles de
+    8 pixels, un embout. Dans chaque tuile, bords noirs aux lignes 2 et 5, remplissage gris foncé aux lignes 3-4.
+    """
+    g = st.astype(np.float32)
+    prof = g.mean(axis=1)
+    k = max(1, U // 8)
+
+    def row(c):
+        c = int(round(c))
+        return float(prof[max(0, c - k):c + k + 1].mean())
+
+    c1, c2 = 3.5 * U, 6.5 * U                  # centres des deux bords (lignes 2 et 5 de la tuile)
     best = None
-    for dy in (0, -1, 1):
-        b = gb[16 + dy:24 + dy, 32:80].astype(np.float32)
-        e = float(b[[1, 6]].mean())
-        if best is None or e < best[0]:
-            best = (e, b)
-    edge, bar = best
-    mid = bar[3:5].mean(axis=0)              # 2 lignes du milieu de la barre
-    if bg - edge < max(25.0, 0.35 * contrast):
-        return None                           # pas de barre visible
-    lim = max(25.0, 0.3 * contrast)
-    thr = (bg + float(mid.min())) / 2 if mid.min() < bg - lim else bg - lim
-    filled = mid < thr
-    # la barre se remplit depuis la gauche : on compte les pixels contigus
-    n = 0
-    for v in filled:
-        if not v:
-            break
-        n += 1
-    return n
+    for d in range(-U, U + 1):                 # décalage vertical, au 1/U de pixel près
+        if c1 + d - k < 0 or c2 + d + k >= len(prof):
+            continue
+        v = row(c1 + d) + row(c2 + d)
+        if best is None or v < best[0]:
+            best = (v, d)
+    if best is None:
+        return None
+    d = best[1]
+
+    def band(c, half):
+        c = int(round(c))
+        return g[max(0, c - half):c + half + 1]
+
+    h4 = max(0, U // 4)
+    border = np.concatenate([band(c1 + d, h4 // 2).mean(axis=0), band(c2 + d, h4 // 2).mean(axis=0)])
+    outside = np.concatenate([band(2.5 * U + d, h4).mean(axis=0), band(7.5 * U + d, h4).mean(axis=0)])
+    white, black = float(np.median(outside)), float(np.median(border))
+    glob = float(np.percentile(g, 98) - np.percentile(g, 2))
+    if white - black < max(25.0, 0.45 * glob):
+        return None                            # pas de barre ici
+    if (border > white - 0.5 * (white - black)).mean() > 0.12:
+        return None                            # bords pas sombres sur toute la longueur : pas une barre
+    fill_rows = band(5.0 * U + d, h4).mean(axis=0)          # milieu des lignes 3-4 de la tuile
+    cols = np.array([fill_rows[int(x * U + U * 0.25):int(x * U + U * 0.75) + 1].mean() for x in range(48)])
+    rng_ = white - black
+    # la barre se remplit depuis la gauche : meilleure coupure entre une partie remplie (à gauche) et une partie
+    # vide (à droite), au sens des moindres carrés ; insensible à quelques pixels parasites
+    c = cols.astype(np.float64)
+    cs, cs2 = np.concatenate([[0], np.cumsum(c)]), np.concatenate([[0], np.cumsum(c * c)])
+    best_n, best_cost = 0, None
+    for n_ in range(1, 48):
+        a, b = n_, 48 - n_
+        cost = (cs2[n_] - cs[n_] ** 2 / a) + ((cs2[48] - cs2[n_]) - (cs[48] - cs[n_]) ** 2 / b)
+        if best_cost is None or cost < best_cost:
+            best_n, best_cost = n_, cost
+    left, right = c[:best_n].mean(), c[best_n:].mean()
+    if right - left > 0.2 * rng_ and right > white - 0.3 * rng_:
+        n = best_n                              # partie remplie nette, partie vide proche du blanc
+    else:
+        n = 48 if c.mean() < white - 0.25 * rng_ else 0   # toute pleine ou toute vide
+    # contrôle : la partie « vide » doit l'être vraiment
+    if n < 48 and (c[n:] < (white + left) / 2).sum() > 2 and n > 0:
+        return None
+    return int(n)
+
+
+def hp_bar_pixels(img: np.ndarray, x0: int, y0: int) -> Optional[int]:
+    """Barre de PV dans l'écran 160 x 144 (moins précis que read_hp_bars, qui lit dans la vidéo)."""
+    if img.shape[0] < y0 + 9 or img.shape[1] < x0 + 48 or y0 < 1:
+        return None
+    return _bar_from_strip(img[y0 - 1:y0 + 9, x0:x0 + 48], 1)
+
+
+BAR_ENEMY = (32, 16)       # hlcoord 2, 2 : « HP: » en colonne 2, embout en 3, barre colonnes 4 à 9
+BAR_PLAYER = (96, 72)      # hlcoord 10, 9 : barre colonnes 12 à 17
+
+
+def read_hp_bars(frames, rect, up: int = 8):
+    """(barre adverse, barre du joueur) en pixels 0-48, lues dans la vidéo au sous-pixel près (médiane des images)."""
+    out = []
+    for x0, y0 in (BAR_ENEMY, BAR_PLAYER):
+        try:
+            strips = [gb_region(f, rect, x0, y0 - 1, 48, 10, up) for f in frames]
+            st = strips[0] if len(strips) == 1 else np.median(np.stack(strips), axis=0)
+            out.append(_bar_from_strip(st, up))
+        except Exception:
+            out.append(None)
+    return tuple(out)
+
+
+def enemy_hp_pixels(gb: np.ndarray) -> Optional[int]:
+    return hp_bar_pixels(gb, *BAR_ENEMY)
+
+
+def player_hp_pixels(gb: np.ndarray) -> Optional[int]:
+    return hp_bar_pixels(gb, *BAR_PLAYER)
+
+
+def hp_to_pixels(hp: int, max_hp: int) -> int:
+    """Pixels affichés par le jeu pour hp/max_hp (au moins 1 si le Pokémon n'est pas K.O.)."""
+    if not max_hp:
+        return 0
+    px = hp * 48 // max_hp
+    return 1 if (hp > 0 and px == 0) else px
 
 
 def _clean(line: str) -> str:
@@ -421,6 +507,7 @@ class Sample:
     e_lv: Optional[int]
     e_bar: Optional[int]
     luma: float = 0.0
+    p_bar: Optional[int] = None
 
 
 def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lambda: False, samples=None) -> list:
@@ -457,9 +544,10 @@ def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lamb
                     l2 = _clean(sc.text(16, 1, 19))
                     php = read_number(sc, 10, 11, 13)
                     pmax = read_number(sc, 10, 15, 17)
+                    e_bar, p_bar = read_hp_bars(frames3, rect)
                     samples.append(Sample(t, l1, l2, sc.text(7, 10, 20), php, pmax,
                                           read_number(sc, 8, 15, 16), read_number(sc, 1, 5, 6),
-                                          enemy_hp_pixels(gbi), float(gbi.mean())))
+                                          e_bar, float(gbi.mean()), p_bar))
                 found = {}
                 te = text_event(sc)
                 if te:
