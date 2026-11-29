@@ -1,4 +1,5 @@
-"""Lance tous les tests et affiche un tableau. `python3 tests/run_all.py --rapide` : sans les vidéos."""
+"""Lance tous les tests et affiche un tableau. `--rapide` : sans les vidéos ; `--cadrage` : avec le test du
+cadrage automatique sur 9 vidéos difficiles (environ 25 minutes de plus)."""
 import os
 import subprocess
 import sys
@@ -29,10 +30,13 @@ VIDEO = [
     ("test_reuse_routine", "copies contre routines répétées"),
     ("test_batch", "batch speedrun.com (simulé)"),
     ("test_parallel", "plusieurs instances"),
+    ("test_zones", "zone de jeu donnée à la main (zones.json)"),
 ]
 
+CADRAGE = [("test_framing", "cadrage : étiré, palettes, SGB, petit/grand écran, attente, overlays (long)")]
+
 if __name__ == "__main__":
-    tests = UNIT + ([] if "--rapide" in sys.argv else VIDEO)
+    tests = UNIT + ([] if "--rapide" in sys.argv else VIDEO) + (CADRAGE if "--cadrage" in sys.argv else [])
     rows, failed = [], 0
     for name, what in tests:
         t = time.time()

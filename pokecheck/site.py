@@ -117,6 +117,7 @@ details{margin-top:8px}details summary{cursor:pointer;color:var(--l2);font-weigh
 .warn{border-left:6px solid var(--amb);background:#e9e2cf;padding:10px 14px;border-radius:0 10px 10px 0;font-size:14px;max-width:90ch;margin:0 0 26px}
 .back{display:inline-block;margin:22px 0 8px;font-weight:700}
 .ev{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 2px}
+img.cadrage{display:block;width:100%;max-width:960px;height:auto;border:2px solid var(--l2);border-radius:6px;margin-top:8px}
 .ev figure{margin:0;flex:1 1 110px;max-width:240px}.ev img{display:block;width:100%;height:auto;image-rendering:pixelated;
  border:2px solid var(--l2);border-radius:6px}
 .ev figcaption{font-size:12px;color:var(--mut);margin-top:3px}
@@ -608,6 +609,26 @@ def _run_page(res, img_dir=None):
         body.append(f'<div class="warn"><b>Analyse partielle.</b> L\'écran du jeu n\'a pas pu être lu : '
                     f'{E(ss.get("reason", ""))}. Seules la vidéo (coupures, overlay, passages copiés) et l\'historique '
                     f'du runner ont été analysés.</div>')
+    prev = a.get("framing_preview")
+    if prev and img_dir:
+        import base64
+        os.makedirs(img_dir, exist_ok=True)
+        name = f'{r["id"]}_cadrage.jpg'
+        try:
+            with open(os.path.join(img_dir, name), "wb") as fh:
+                fh.write(base64.b64decode(prev))
+            g = a.get("regions", {}).get("game")
+            zone = ", ".join(str(int(round(v))) for v in g) if g else "aucune"
+            fix = (f'<p class="sub">Si le cadre vert n\'entoure pas l\'écran du jeu, ajoute dans <code>zones.json</code> '
+                   f'(dossier des résultats) la ligne <code>"{E(r["id"])}": [x, y, largeur, hauteur]</code> en pixels de la '
+                   f'vidéo, d\'après les graduations (à peu près suffit, la zone est recalée toute seule), puis relance '
+                   f'le batch : cette run sera refaite.</p>')
+            body.append(f'<section class="blk"><details{" open" if ss.get("ok") is False else ""}><summary>Cadrage utilisé '
+                        f'(zone {zone})</summary>{fix}<a href="img/{name}" target="_blank" rel="noopener">'
+                        f'<img class="cadrage" src="img/{name}" alt="Images de la vidéo avec la zone de jeu en vert" '
+                        f'loading="lazy"></a></details></section>')
+        except Exception:
+            pass
     body.append(f'<section class="blk"><h2>La run, minute par minute</h2><p class="sub">Tout ce que PokeCheck a lu à '
                 f'l\'écran. Survole un carré pour le détail ; clique un losange pour ouvrir la vidéo à ce moment.</p>'
                 f'<div class="panel wide">{svg_timeline(dur, timeline, pts, video)}</div></section>')

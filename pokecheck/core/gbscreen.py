@@ -76,6 +76,18 @@ class Font:
                     continue
                 tiles.append(t)
                 chars.append(codes[code])
+        # bordure des boîtes de texte (┌ ─ ┐ │ └ ┘, gfx/font/font_extra.png chargée en $60) : pas du texte, mais le
+        # meilleur repère d'alignement (toute la largeur de l'écran, en haut et en bas de la boîte)
+        ex = os.path.join(DATA, "gen1_font_extra.png")
+        if os.path.exists(ex):
+            img = cv2.imread(ex, cv2.IMREAD_GRAYSCALE)
+            for code, ch in ((0x79, "┌"), (0x7A, "─"), (0x7B, "┐"), (0x7C, "│"), (0x7D, "└"), (0x7E, "┘")):
+                k = code - 0x60
+                r, c = divmod(k, img.shape[1] // 8)
+                t = img[r * 8:(r + 1) * 8, c * 8:(c + 1) * 8].reshape(-1)
+                if t.std() >= 1:
+                    tiles.append(t)
+                    chars.append(ch)
         # versions floutées de chaque lettre : une capture floue ressemble plus à elles qu'à la lettre nette
         extra_t, extra_c = [], []
         for t, ch in zip(tiles, chars):
@@ -114,6 +126,37 @@ class Screen:
         return "".join(self.cells[row][c0:c1]).strip() if self.cells else self.grid[row][c0:c1].strip()
 
 
+BOX_CHARS = set("┌─┐│└┘")
+
+
+def row_value(row: str) -> float:
+    """Valeur d'une ligne lue pour l'alignement : les lettres comptent ; la bordure de boîte seulement si elle
+    forme vraiment une boîte (ligne de ─ sur presque toute la largeur, ou │ aux deux bords), car une carte mal
+    alignée peut ressembler à des bouts de traits."""
+    letters = sum(ch.isalnum() for ch in row)          # ▷ [ ] … naissent aussi des bords de tuiles mal coupées
+    bonus = 0
+    n_h = row.count("─")
+    if n_h >= 14:
+        bonus += n_h
+        if len(row) >= 20 and row[0] in "┌└" and row[-1] in "┐┘":
+            bonus += 12                # coins exactement aux colonnes 0 et 19 : pas décalé d'une tuile
+    if len(row) >= 20 and row[0] == "│" and row[-1] == "│":
+        bonus += 3
+    return math.sqrt(letters + bonus)
+
+
+def box_aligned(sc) -> bool:
+    """Boîte de texte du bas lue exactement à sa place : coins en colonnes 0 et 19, lignes 12 et 17."""
+    top, bot = sc.grid[12], sc.grid[17]
+    return (top[0] == "┌" and top[19] == "┐" and top.count("─") >= 14 and
+            bot[0] == "└" and bot[19] == "┘" and bot.count("─") >= 14)
+
+
+def text_chars(sc) -> int:
+    """Nombre de lettres et chiffres lus (sans bordure ni symboles, qui naissent aussi d'un mauvais cadrage)."""
+    return sum(ch.isalnum() for row in sc.grid for ch in row)
+
+
 def to_gb(frame_bgr, rect) -> np.ndarray:
     """Écran Game Boy 160 x 144 extrait de la vidéo. La zone peut être à virgule (sous-pixel) et dépasser
     du bord de la vidéo (écran coupé) : la partie manquante est remplie en blanc au lieu de déformer l'image."""
@@ -121,6 +164,17 @@ def to_gb(frame_bgr, rect) -> np.ndarray:
     if w < 16 or h < 16:
         return np.full((144, 160), 255, np.uint8)
     g = frame_bgr if frame_bgr.ndim == 2 else cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+    if w > 640 or h > 576:
+        # grand écran : on réduit d'abord la zone à ~4 pixels par pixel Game Boy (même résultat, bien plus rapide)
+        k = min(640 / w, 576 / h)
+        H_, W_ = g.shape[:2]
+        x0, y0 = max(0, int(math.floor(x)) - 2), max(0, int(math.floor(y)) - 2)
+        x1, y1 = min(W_, int(math.ceil(x + w)) + 2), min(H_, int(math.ceil(y + h)) + 2)
+        if x1 - x0 > 8 and y1 - y0 > 8:
+            roi = g[y0:y1, x0:x1]
+            kx, ky = round((x1 - x0) * k) / (x1 - x0), round((y1 - y0) * k) / (y1 - y0)
+            g = cv2.resize(roi, (int(round((x1 - x0) * k)), int(round((y1 - y0) * k))), interpolation=cv2.INTER_AREA)
+            x, y, w, h = (x - x0) * kx, (y - y0) * ky, w * kx, h * ky
     up = max(4, int(math.ceil(w / 160)))        # suréchantillonnage puis moyenne : pas de crénelage
     sx, sy = w / (160 * up), h / (144 * up)
     M = np.float32([[sx, 0, x + sx / 2 - 0.5], [0, sy, y + sy / 2 - 0.5]])
@@ -369,8 +423,22 @@ def text_event(sc: Screen):
 # --------------------------------------------------------------------------
 # Alignement automatique de la zone de jeu sur la grille de tuiles
 # --------------------------------------------------------------------------
-def refine_rect(path: str, rect, samples: int = 60, progress=None):
+def _work_scale(rect, target: float = 3.0) -> float:
+    """Réduction des images pour qu'un pixel Game Boy fasse ~`target` pixels : bien assez pour lire la police
+    du jeu, et beaucoup plus rapide sur un grand écran."""
+    return min(1.0, target * 160 / max(1.0, float(rect[2])), target * 144 / max(1.0, float(rect[3])))
+
+
+def refine_rect(path: str, rect, samples: int = 30, progress=None):
     """Recale la zone de jeu au pixel près pour que les tuiles 8x8 tombent juste."""
+    k = _work_scale(rect)
+    if k < 0.999:
+        r = _refine_rect(path, tuple(v * k for v in rect), samples, k)
+        return tuple(round(v / k, 2) for v in r)
+    return _refine_rect(path, rect, samples, 1.0)
+
+
+def _refine_rect(path: str, rect, samples: int, k: float):
     cap = cv2.VideoCapture(path)
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
     frames = []
@@ -378,6 +446,9 @@ def refine_rect(path: str, rect, samples: int = 60, progress=None):
         cap.set(cv2.CAP_PROP_POS_FRAMES, int(i))
         ok, f = cap.read()
         if ok:
+            f = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
+            if k < 0.999:
+                f = cv2.resize(f, (int(round(f.shape[1] * k)), int(round(f.shape[0] * k))), interpolation=cv2.INTER_AREA)
             frames.append(f)
     cap.release()
     cache = {}
@@ -395,7 +466,7 @@ def refine_rect(path: str, rect, samples: int = 60, progress=None):
         s = 0.0
         for f in frames:
             sc = read_screen(to_gb(f, r), sharp_only=True)
-            s += sum(math.sqrt(sum(ch not in " ?" for ch in row)) for row in sc.grid) * sc.conf ** 4
+            s += sum(row_value(row) for row in sc.grid) * sc.conf ** 4
         cache[r] = s
         return s
 
@@ -404,14 +475,24 @@ def refine_rect(path: str, rect, samples: int = 60, progress=None):
 
     x, y, w, h = (float(round(v)) for v in rect)
     best = (x, y, x + w, y + h)          # bords gauche, haut, droit, bas
-    bs = score(to_rect(best))
-    px = max(1, int(round(w / 160)))     # taille d'un pixel Game Boy dans la vidéo
-    # recherche grossière : haut+bas ensemble, puis gauche+droite ensemble (presque indépendants)
-    for rnd in range(2):
-        for pair in ((1, 3), (0, 2)):
+    px = max(1.0, w / 160)               # taille d'un pixel Game Boy dans l'image
+    all_frames = list(frames)
+    # recherche grossière sur les images les plus riches en texte, par demi-pixels Game Boy : un cadre décalé
+    # d'un demi-pixel lit mal, et un cadre un peu étiré pourrait alors sembler meilleur que le vrai
+    def nchars(f, r):
+        return text_chars(read_screen(to_gb(f, r), sharp_only=True))
+    for _round in range(3):
+        # images les plus riches en texte pour le cadre actuel (on les rechoisit quand le cadre change)
+        rich = sorted(all_frames, key=lambda f: -nchars(f, to_rect(best)))
+        frames[:] = rich[:12]
+        cache.clear()
+        bs = score(to_rect(best))
+        start_round = best
+        steps = [d * 0.5 for d in range(-6, 7)] if _round == 0 else [d * 0.5 for d in range(-3, 4)]
+        for pair in ((1, 3), (0, 2), (1, 3), (0, 2)):
             center = best
-            for da in range(-4, 5):
-                for db in range(-4, 5):
+            for da in steps:
+                for db in steps:
                     cand = list(center)
                     cand[pair[0]] += da * px
                     cand[pair[1]] += db * px
@@ -421,20 +502,21 @@ def refine_rect(path: str, rect, samples: int = 60, progress=None):
                     sc = score(to_rect(cand))
                     if sc > bs:
                         best, bs = cand, sc
+        if best == start_round:
+            break
+    frames[:] = all_frames
+    cache.clear()
     # finition : recherche exhaustive à ±2 px sur les images qui contiennent du texte
-    text_frames = [f for f in frames
-                   if sum(ch not in " ?" for row in read_screen(to_gb(f, to_rect(best)), sharp_only=True).grid
-                          for ch in row) > 6]
-    all_frames = list(frames)
+    text_frames = [f for f in frames if text_chars(read_screen(to_gb(f, to_rect(best)), sharp_only=True)) > 6]
     if text_frames:
-        frames[:] = text_frames[:20]
+        frames[:] = text_frames[:14]
         cache.clear()
         bs = score(to_rect(best))
         center = best
-        for d0 in range(-2, 3):
-            for d1 in range(-2, 3):
-                for d2 in range(-2, 3):
-                    for d3 in range(-2, 3):
+        for d0 in range(-1, 2):
+            for d1 in range(-1, 2):
+                for d2 in range(-1, 2):
+                    for d3 in range(-1, 2):
                         cand = (center[0] + d0, center[1] + d1, center[2] + d2, center[3] + d3)
                         sc = score(to_rect(cand))
                         if sc > bs:
@@ -460,6 +542,23 @@ def refine_rect(path: str, rect, samples: int = 60, progress=None):
     return tuple(round(float(v), 2) for v in r)
 
 
+def box_alignment(path: str, rect, samples: int = 80) -> float:
+    """Part des images où la boîte de texte du bas est lue exactement à sa place (coins aux bonnes colonnes).
+    Tranche entre deux cadres décalés d'une tuile entière, que le nombre de lettres lues ne distingue pas."""
+    cap = cv2.VideoCapture(path)
+    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+    ok_n = tot = 0
+    for i in np.linspace(n * 0.01, max(1, n * 0.99 - 1), samples).astype(int):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(i))
+        ok, f = cap.read()
+        if not ok:
+            continue
+        tot += 1
+        ok_n += box_aligned(read_screen(to_gb(f, rect)))
+    cap.release()
+    return ok_n / tot if tot else 0.0
+
+
 def readability(path: str, rect, samples: int = 160):
     """Lisibilité de l'écran : (caractères reconnus par image en moyenne, part des images avec du texte,
     pixels vidéo par pixel Game Boy)."""
@@ -476,7 +575,7 @@ def readability(path: str, rect, samples: int = 160):
         if not fr:
             continue
         sc = read_screen(to_gb_multi(fr, rect))
-        k = sum(ch not in " ?" for row in sc.grid for ch in row)
+        k = text_chars(sc)
         chars.append(k)
         with_text += k >= 12
     cap.release()

@@ -52,9 +52,31 @@ de lecture. Graphiques en SVG. Présentation neutre : pas de note de suspicion.
 Comptez environ 25 à 40 minutes d'analyse par run d'1 h 45 sur un processeur récent.
 
 ### Cadrage automatique
-L'écran de jeu est trouvé grâce à un repère présent au début de chaque run : la boîte de texte du jeu
-(intro du Prof. Chen, menus), toujours à la même place sur l'écran Game Boy. Elle est cherchée à toutes les
-échelles dans les 6 premières minutes, puis la zone est recalée au pixel près sur la grille des tuiles.
+L'écran de jeu est trouvé grâce à la boîte de texte du jeu, toujours sur les 6 dernières lignes de l'écran Game
+Boy et sur toute sa largeur. Elle est cherchée au début de la vidéo **et** dans toute la vidéo (une longue attente
+avant la run ne gêne pas), avec deux méthodes indépendantes :
+1. **sa bordure** (traits horizontaux et verticaux, détectés par leurs contours) : ne dépend ni de la palette ni des
+   proportions, donc marche aussi sur un écran étiré en 4:3 ou en 16:9 ; la zone est ensuite ajustée avec les
+   vraies tuiles de la bordure, largeur et hauteur cherchées séparément ;
+2. **la corrélation avec les vraies tuiles**, à toutes les échelles et plusieurs étirements, pour les écrans petits
+   ou flous.
+
+Chaque zone candidate est recalée au pixel près sur la grille des tuiles (par demi-pixels, puis au sous-pixel). Les
+tuiles de la bordure font partie de l'alphabet du lecteur : la boîte doit tomber exactement à sa place, coins en
+colonnes 0 et 19, ce qui écarte un cadre décalé d'une tuile entière. On garde la zone où la boîte est à sa place
+sur le plus d'images, puis celle où l'on lit le plus de lettres.
+
+Testé sur 9 vidéos difficiles (`tests/make_framing_cases.py`, `tests/test_framing.py`) : écran étiré en 16:9 et en
+4:3, palette verte d'émulateur avec overlays, Super Game Boy avec bordure, Jaune en couleur, petit écran (×1,5) en
+1080p, grand écran plein hauteur, 8 minutes d'attente avant la run, écran étiré au milieu d'overlays : les 9 sont
+cadrés à moins d'un demi-pixel Game Boy près.
+
+**Si un écran n'est vraiment pas trouvé** (jeu filmé avec un téléphone, par exemple) : chaque page de run montre le
+cadrage utilisé, avec des graduations en pixels. Ajoute la zone dans `zones.json` (dossier des résultats) :
+```json
+{ "z0e15k8m": [480, 14, 770, 693] }
+```
+À peu près suffit (la zone est recalée toute seule) ; au lancement suivant du batch, la run est refaite.
 
 La lecture fonctionne aussi sur les vidéos difficiles :
 - écran coupé en haut ou sur un bord par le layout (la partie visible suffit) ;

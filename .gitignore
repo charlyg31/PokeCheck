@@ -9,3 +9,4 @@ tests/*.png
 tests/report.html
 pokecheck_*/
 fake_audio.wav
+tests/framing/

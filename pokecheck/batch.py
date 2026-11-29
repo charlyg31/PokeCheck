@@ -4,7 +4,8 @@
   python -m pokecheck --batch --tout               # recalcule toutes les runs
 Options : --dossier DOSSIER (défaut pokecheck_resultats), --portee classement|toutes, --top N,
           --jeu TEXTE, --categorie TEXTE, --limite N, --reessayer (refait les runs en erreur), --site,
-          --instances N (analyse N vidéos en même temps, chacune dans son propre processus)
+          --instances N (analyse N vidéos en même temps, chacune dans son propre processus),
+          --zones FICHIER (zone de jeu donnée à la main pour certaines runs ; par défaut <dossier>/zones.json)
 Chaque run donne resultats/<id>.json ; la vidéo est téléchargée dans un dossier temporaire puis supprimée.
 On peut arrêter (Ctrl+C) et relancer : avec --nouvelles, il reprend où il s'était arrêté.
 """
@@ -122,7 +123,12 @@ def analyze_one(run: dict, out_dir: str, history_cache: dict, max_height: int = 
         result["downloaded_height"] = h
         if h and h < max_height * 0.7:
             log(f"  ATTENTION : vidéo obtenue en {h}p seulement. {LOW_RES_HELP}")
-        result["analysis"] = analyze_full(path, versions, claimed=run["time"], progress=prog)
+        regions = None
+        if run.get("zone"):
+            from .core.models import Regions
+            regions = Regions(game=tuple(float(v) for v in run["zone"]))
+            log(f"  zone de jeu donnée à la main : {run['zone']}")
+        result["analysis"] = analyze_full(path, versions, regions=regions, claimed=run["time"], progress=prog)
         if h and h < max_height * 0.7:
             result["analysis"]["findings"].insert(0, {
                 "source": "vidéo", "kind": "low_res", "severity": 0, "severity_label": "Info",
@@ -233,6 +239,8 @@ def main(argv=None):
     ap.add_argument("--categorie", default="", help="filtre sur la catégorie (ex. Glitchless)")
     ap.add_argument("--limite", type=int, default=0, help="nombre maximum de runs analysées ce lancement")
     ap.add_argument("--reessayer", action="store_true", help="refait aussi les runs en erreur")
+    ap.add_argument("--zones", help="fichier JSON { \"id de la run\": [x, y, largeur, hauteur] } pour les runs dont "
+                                    "l'écran n'est pas trouvé (approximatif suffit, recalé automatiquement)")
     ap.add_argument("--hauteur", type=int, default=1080, help="résolution de téléchargement (défaut 1080)")
     ap.add_argument("--hacks", action="store_true", help="inclure les ROM hacks (Red ++…) : leurs données de jeu "
                                                        "diffèrent, la lecture des règles du jeu y est peu fiable")
@@ -252,9 +260,29 @@ def main(argv=None):
         runs = [r for r in runs if r.get("rank", 99999) <= a.top]
     with open(os.path.join(a.dossier, "runs.json"), "w", encoding="utf-8") as f:
         json.dump(runs, f, ensure_ascii=False, indent=1)
+    zones = {}
+    zpath = a.zones or os.path.join(a.dossier, "zones.json")
+    if os.path.exists(zpath):
+        try:
+            zones = {k: [float(v) for v in z] for k, z in json.load(open(zpath, encoding="utf-8")).items()
+                     if isinstance(z, list) and len(z) == 4}
+            log(f"{len(zones)} zone(s) de jeu donnée(s) à la main ({zpath}).")
+        except Exception as e:
+            log(f"Fichier de zones illisible ({zpath}) : {e}")
     todo = []
     for r in sorted(runs, key=lambda r: (r["board"], r.get("rank", 0))):
         path = os.path.join(res_dir, f"{r['id']}.json")
+        z = zones.get(r["id"]) or zones.get(r.get("video") or "")
+        if z:
+            r["zone"] = z
+            # zone ajoutée ou changée depuis la dernière analyse : on refait cette run
+            try:
+                prev = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
+            except Exception:
+                prev = {}
+            if prev.get("run", {}).get("zone") != z:
+                todo.append(r)
+                continue
         if a.nouvelles and os.path.exists(path):
             if not a.reessayer:
                 continue

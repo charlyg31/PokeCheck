@@ -25,6 +25,13 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
     path = ensure_readable(path, progress)
     regions = regions or Regions()
     framing_conf = None
+    user_zone = tuple(regions.game) if regions.game else None
+    if user_zone:
+        # zone donnée à la main : approximative, recalée au pixel près sur la grille des tuiles
+        try:
+            regions.game = gbscreen.refine_rect(path, user_zone)
+        except Exception:
+            regions.game = user_zone
     if not regions.game:
         rect, conf = find_game_rect(path, progress=lambda p, m: progress(0.05 * p, m))
         framing_conf = conf
@@ -63,15 +70,20 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
     screen_ok = True
     if screen and regions.game:
         # plusieurs cadrages possibles : on garde celui où l'on lit vraiment du texte
-        cands = [tuple(regions.game)]
+        cands = [tuple(regions.game)] + ([user_zone] if user_zone and tuple(user_zone) != tuple(regions.game) else [])
         if auto is None:
             auto = auto_detect_regions(path)
         if auto.game:
             alt = gbscreen.refine_rect(path, auto.game)
             if alt and tuple(alt) != tuple(regions.game):
                 cands.append(tuple(alt))
-        scored = [(gbscreen.readability(path, c), c) for c in cands]
-        (chars, frac, scale), best = max(scored, key=lambda x: (x[0][1], x[0][0]))
+        if len(cands) > 1:
+            scored = [((gbscreen.box_alignment(path, c),) + gbscreen.readability(path, c), c) for c in cands]
+        else:
+            scored = [((1.0,) + gbscreen.readability(path, cands[0]), cands[0])]
+        # boîte de texte à sa place exacte d'abord (évite un cadre décalé d'une tuile), puis texte lu
+        (_box, chars, frac, scale), best = max(scored, key=lambda x: (round(x[0][0] * 20), round(x[0][2] * 20),
+                                                                        x[0][1]))
         regions.game = best
         out["regions"] = regions.to_dict()
         out["screen_status"] = {"ok": frac >= 0.02, "text_frames": round(frac, 3), "scale": round(scale, 2)}
@@ -123,6 +135,10 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
         out["evidence"] = evidence_images(path, regions.game, findings)
     except Exception:
         out["evidence"] = []
+    try:
+        out["framing_preview"] = framing_preview(path, regions.game)
+    except Exception:
+        out["framing_preview"] = ""
     out["analysis_seconds"] = round(time.time() - t0, 1)
     progress(1.0, f"Analyse terminée en {fmt_time(out['analysis_seconds'])}")
     return out
@@ -184,3 +200,41 @@ def evidence_images(path: str, game_rect, findings: list, limit: int = 10) -> li
                         "images": [i for i in imgs if i]})
     cap.release()
     return out
+
+
+def framing_preview(path: str, game_rect, tiles: int = 4) -> str:
+    """Image de contrôle du cadrage : quelques images de la vidéo, zone de jeu en vert, graduations en pixels de
+    la vidéo (pour donner une zone à la main si besoin). JPEG en base64."""
+    import cv2
+    import numpy as np
+    cap = cv2.VideoCapture(path)
+    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+    W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    tw = 480
+    k = tw / max(1, W)
+    ims = []
+    for frac in np.linspace(0.08, 0.9, tiles):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(n * frac))
+        ok, fr = cap.read()
+        if not ok or fr is None:
+            continue
+        im = cv2.resize(fr, (tw, int(H * k)), interpolation=cv2.INTER_AREA)
+        step = 100 if W <= 1400 else 200
+        for x in range(0, W, step):
+            cv2.line(im, (int(x * k), 0), (int(x * k), 5), (255, 255, 255), 1)
+            cv2.putText(im, str(x), (int(x * k) + 2, 14), cv2.FONT_HERSHEY_PLAIN, 0.8, (255, 255, 255), 1)
+        for y in range(step, H, step):
+            cv2.line(im, (0, int(y * k)), (5, int(y * k)), (255, 255, 255), 1)
+            cv2.putText(im, str(y), (7, int(y * k) + 4), cv2.FONT_HERSHEY_PLAIN, 0.8, (255, 255, 255), 1)
+        if game_rect:
+            x, y, w, h = [float(v) * k for v in game_rect]
+            cv2.rectangle(im, (int(x), int(y)), (int(x + w), int(y + h)), (40, 220, 40), 2)
+        ims.append(im)
+    cap.release()
+    if not ims:
+        return ""
+    while len(ims) % 2:
+        ims.append(np.zeros_like(ims[0]))
+    grid = np.vstack([np.hstack(ims[i:i + 2]) for i in range(0, len(ims), 2)])
+    ok, buf = cv2.imencode(".jpg", grid, [int(cv2.IMWRITE_JPEG_QUALITY), 78])
+    return base64.b64encode(buf.tobytes()).decode() if ok else ""
