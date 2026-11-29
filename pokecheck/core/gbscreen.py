@@ -259,8 +259,10 @@ def text_event(sc: Screen):
     """Textes anglais (pret/pokered) et français (einstein95/pokered-fr)."""
     l1 = _clean(sc.text(14, 1, 19))
     l2 = _clean(sc.text(16, 1, 19))
+    # un événement n'est retenu qu'une fois le texte entièrement écrit (le jeu l'écrit lettre par lettre) :
+    # « Wild RATT » puis « Wild RATTATA / appeared! » ; « Wild POKéMON live in tall grass » (Chen) n'en est pas un
     m = re.match(r"^Wild\s+(\S+)", l1)
-    if m:
+    if m and l2.startswith("appeared"):
         return ("wild", m.group(1).rstrip("!"), None)
     m = re.match(r"^Un\s+(\S+)", l1)                      # « Un X / sauvage apparaît! »
     if m and l2.startswith("sauvage"):
@@ -272,7 +274,7 @@ def text_event(sc: Screen):
     if m and l2.startswith("ennemi") and "K.O" in l2:
         return ("ko", m.group(1), None)
     m1 = re.match(r"^(\S+)\s+(grew|monte)", l1)            # « X monte / au niveau N! »
-    m2 = re.search(r"(\d{1,3})", l2)
+    m2 = re.search(r"(\d{1,3})!", l2)                      # « to level 2 » puis « to level 23! »
     if m1 and m2:
         return ("level", m1.group(1), int(m2.group(1)))
     return None
@@ -480,7 +482,11 @@ def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lamb
                     if last.get(k) != v:
                         if k == "text":
                             (kind, name, num), hud = v
-                            events.append(ScreenEvent(t, kind, {"name": name, "num": num, "hud": hud}))
+                            # même texte relu quelques secondes plus tard (boîte de level up, animation) : un seul
+                            dup = any(e.kind == kind and e.data.get("name") == name and e.data.get("num") == num
+                                      and t - e.t < 6 for e in events[-6:])
+                            if not dup:
+                                events.append(ScreenEvent(t, kind, {"name": name, "num": num, "hud": hud}))
                         elif k == "box":
                             events.append(ScreenEvent(t, "levelup_box", {"stats": dict(v)}))
                         elif k == "status":

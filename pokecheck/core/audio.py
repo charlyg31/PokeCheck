@@ -94,8 +94,10 @@ def analyze_audio(path: str, progress=None):
         i1 = int((st + d) * 100) + 3
         if i0 > 0 and i1 < len(rms) and loud[max(0, i0 - 5):i0].any() and loud[i1:i1 + 5].any():
             real_drops.append((st, d))
+    hours = max(total / SR / 3600, 1e-6) if total else 1.0
+    gate = sum(1 for _, d in real_drops if d < 10) / hours > 60
     for st, d in real_drops:
-        if d < 10:
+        if d < 10 and not gate:
             events.append((st, "audio", d))
     long_mutes = [(st, d) for st, d in real_drops if d >= 10]
     if long_mutes:
@@ -105,10 +107,17 @@ def analyze_audio(path: str, progress=None):
                                 long_mutes[0][0]))
     short = [x for x in real_drops if x[1] < 10]
     if short:
-        findings.append(Finding("audio", "dropouts", 1 if len(short) >= 3 else 0, "Micro-coupures audio",
-                                f"{len(short)} coupure(s) nette(s) du son (silence parfait de 20 ms à 10 s). "
-                                "Croisées avec la vidéo dans « Coupure probable ».",
-                                short[0][0]))
+        if gate:
+            findings.append(Finding("audio", "dropouts", 0, "Micro-coupures audio très fréquentes",
+                                    f"{len(short)} coupures nettes du son ({len(short) / hours:.0f} par heure) : c'est "
+                                    "le traitement du son de la capture (porte de bruit qui coupe les silences), pas "
+                                    "un montage. Elles ne sont pas utilisées pour chercher des coupures.",
+                                    short[0][0]))
+        else:
+            findings.append(Finding("audio", "dropouts", 1 if len(short) >= 3 else 0, "Micro-coupures audio",
+                                    f"{len(short)} coupure(s) nette(s) du son (silence parfait de 20 ms à 10 s). "
+                                    "Croisées avec la vidéo dans « Coupure probable ».",
+                                    short[0][0]))
 
     # sauts de niveau brusques (> 18 dB d'une fenêtre de 10 ms à l'autre, stable avant/après)
     if len(rms) > 20:

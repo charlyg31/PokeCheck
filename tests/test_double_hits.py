@@ -41,3 +41,14 @@ got = [(h.attacker, h.move, h.crit) for h in parse_battles(seq)]
 assert got == [("player", "THRASH", False), ("enemy", "PECK", False), ("player", "THRASH", True),
                ("enemy", "PECK", False), ("player", "THRASH", False), ("enemy", "PECK", False)], got
 print("Thrash ok :", got)
+
+# nom d'attaque lu pendant qu'il s'écrit (« used THUNDER » puis « used THUNDERBOLT! ») et surnom avec parasites
+seq = [S(0.0, "Wild ZUBAT", "appeared!"),
+       S(1.0, "N", "used THUNDER"), S(1.2, "N", "used THUNDERBOLT!"), S(2.0, "Enemy ZUBAT", "used BITE!"),
+       S(3.0, "N  ?", "used HORN ATTACK!")]
+hits = parse_battles(seq)
+got = [(h.attacker, h.move) for h in hits]
+assert got == [("player", "THUNDERBOLT"), ("enemy", "BITE"), ("player", "HORN_ATTACK")], got
+print("Thunderbolt ok :", got)
+from pokecheck.core.nicknames import norm
+assert norm("N  ?") == "N" and norm("N?") == "N" and norm("MR.MIME") == "MR.MIME"

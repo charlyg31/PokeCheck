@@ -130,7 +130,8 @@ def parse_battles(samples: list) -> list:
         if s.p_lv:
             st["p_lv"] = s.p_lv
         if s.hud:
-            st["nick"] = s.hud
+            from .nicknames import norm
+            st["nick"] = norm(s.hud) or s.hud
         if pending is not None:
             if pending.attacker == "enemy" and stable_hp is not None and s.t - pending.t > 0.3:
                 pending.hp_after = stable_hp
@@ -193,6 +194,19 @@ def parse_battles(samples: list) -> list:
         elif is_used:
             mv = match_move(l2.split(" ", 1)[1].rstrip("!."))
             enemy = l1.startswith("Enemy") or l1.endswith(" ennemi")
+            if mv and not l2.rstrip().endswith("!"):
+                # texte encore en train de s'écrire : « used THUNDER » peut devenir « used THUNDERBOLT! »
+                name = g.data()["moves"][mv]["name"].upper()
+                if any(m_["name"].upper().startswith(name) and m_["name"].upper() != name
+                       for m_ in g.data()["moves"].values()):
+                    continue
+            if mv and pending is not None and not other_since and last_used and \
+                    last_used[0] == ("enemy" if enemy else "player") and _same_name(l1, last_used[1]) and \
+                    pending.move != mv and g.data()["moves"][mv]["name"].upper().startswith(
+                        g.data()["moves"][pending.move]["name"].upper()):
+                pending.move = mv          # même attaque, nom lu en entier cette fois
+                last_used = (last_used[0], last_used[1], mv)
+                continue
             if mv:
                 key = ("enemy" if enemy else "player", l1, mv)
                 if last_used and not other_since and last_used[0] == key[0] and last_used[2] == mv \

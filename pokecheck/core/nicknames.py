@@ -32,7 +32,11 @@ RESOLVE_WAIT = 10.0       # secondes pour voir le niveau du Pokémon envoyé ava
 
 
 def norm(name: str) -> str:
-    return (name or "").strip().rstrip("!?.,").strip()
+    """Surnom nettoyé : « N  ? » ou « N? » (caractères parasites lus après le nom) → « N »."""
+    toks = (name or "").split()
+    if len(toks) > 1 and all(set(x) <= set("?") for x in toks[1:]):
+        toks = toks[:1]
+    return " ".join(toks).rstrip("!?.,").strip()
 
 
 class Mon:
