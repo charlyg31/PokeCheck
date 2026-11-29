@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .models import Finding, fmt_time
+from .models import Finding, fix_frame, fmt_time, safe_crop
 
 SAMPLE_FPS = 10.0
 
@@ -45,6 +45,7 @@ def fingerprint(path: str, game_rect, progress=None) -> Fingerprint:
     H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     x, y, w, h = [int(round(v)) for v in game_rect] if game_rect else (0, 0, W, H)
     x0, y0, x1, y1 = max(0, x), max(0, y), min(W, x + w), min(H, y + h)
+    size0 = (W, H) if W and H else None
     step = max(1, int(round(fps / SAMPLE_FPS)))
     times, feats, hashes = [], [], []
     i = 0
@@ -56,7 +57,12 @@ def fingerprint(path: str, game_rect, progress=None) -> Fingerprint:
             ok, f = cap.retrieve()
             if not ok:
                 break
-            g = cv2.cvtColor(f[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+            f = fix_frame(f, size0)
+            crop = safe_crop(f, x0, y0, x1 - x0, y1 - y0) if f is not None else None
+            if crop is None:
+                i += 1
+                continue
+            g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
             s = cv2.resize(g, (16, 15), interpolation=cv2.INTER_AREA).astype(np.float32)
             s = (s - s.mean()) / (s.std() + 1.0)
             feats.append(s.flatten())
@@ -143,9 +149,90 @@ def find_reuse(a: Fingerprint, b: Fingerprint, same: bool = False, min_seconds: 
     return sorted(out)
 
 
+def _gb_at(cap, t, rect, size0):
+    from .gbscreen import to_gb
+    cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+    ok, f = cap.read()
+    f = fix_frame(f, size0) if ok else None
+    if f is None:
+        return None
+    return to_gb(f, rect).astype(np.int16) if rect else cv2.resize(
+        cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (160, 144), interpolation=cv2.INTER_AREA).astype(np.int16)
+
+
+def _tiles_diff(x, y) -> int:
+    d = np.abs(x - y).reshape(18, 8, 20, 8).mean(axis=(1, 3))
+    return int((d > 24).sum())
+
+
+def content_differs(path_a, rect_a, path_b, rect_b, seg, pairs: int = 10) -> float:
+    """Part des instants où l'écran du jeu diffère vraiment entre les deux passages (chiffres d'argent, de
+    pièces, texte…). Une vraie copie donne 0 ; une routine répétée (achat de pièces en boucle) donne plus."""
+    a0, a1, b0, b1 = seg[:4]
+    ca, cb = cv2.VideoCapture(path_a), cv2.VideoCapture(path_b)
+    sa = (int(ca.get(cv2.CAP_PROP_FRAME_WIDTH)), int(ca.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+    sb = (int(cb.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cb.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+    fps = cb.get(cv2.CAP_PROP_FPS) or 30
+    diff = tot = 0
+    for u in np.linspace(0.05, 0.95, pairs):
+        ta, tb = a0 + u * (a1 - a0), b0 + u * (b1 - b0)
+        x = _gb_at(ca, ta, rect_a, sa)
+        if x is None:
+            continue
+        best = None
+        for k in range(-3, 4):                 # la copie peut être décalée de quelques images
+            y = _gb_at(cb, tb + k / fps, rect_b, sb)
+            if y is not None:
+                n = _tiles_diff(x, y)
+                best = n if best is None else min(best, n)
+        if best is not None:
+            tot += 1
+            diff += best >= 1
+    ca.release()
+    cb.release()
+    return diff / tot if tot else 0.0
+
+
+def classify_reuse(segs: list, path_a=None, rect_a=None, path_b=None, rect_b=None, same=False) -> list:
+    """Ajoute à chaque segment un genre : « copy » (vraie copie possible) ou « routine » (boucle répétée)."""
+    out = []
+    for f in segs:
+        kind = "copy"
+        if same:
+            # boucle : le même passage revient au moins 3 fois (il ressemble à plusieurs autres, avec
+            # des écarts différents) ; une copie recollée n'apparaît que 2 fois
+            def ov(p, q):
+                return min(p[1], q[1]) - max(p[0], q[0]) > 1.0
+            off = f[2] - f[0]
+            mine = ((f[0], f[1]), (f[2], f[3]))
+            for g in segs:
+                if g is f or abs((g[2] - g[0]) - off) <= 2:
+                    continue
+                if any(ov(p, q) for p in mine for q in ((g[0], g[1]), (g[2], g[3]))):
+                    kind = "routine"
+                    break
+        if kind == "copy" and path_a and path_b:
+            try:
+                if content_differs(path_a, rect_a, path_b, rect_b, f) >= 0.3:
+                    kind = "routine"
+            except Exception:
+                pass
+        out.append(tuple(f[:5]) + (kind,))
+    return out
+
+
 def reuse_findings(segs: list, other_name: str, same: bool) -> list:
     F = []
-    for a0, a1, b0, b1, mov in segs:
+    routines = [f for f in segs if len(f) > 5 and f[5] == "routine"]
+    segs = [f for f in segs if not (len(f) > 5 and f[5] == "routine")]
+    if routines:
+        F.append(Finding("vidéo", "reuse_routine", 0, "Passages répétés (routines)",
+                         f"{len(routines)} passage(s) se ressemblent image par image mais l'écran change entre eux "
+                         "(argent, pièces, texte) ou ils reviennent en boucle : achat en boucle, menus de PC… "
+                         "Ce n'est pas une copie. Premier : " + ", ".join(fmt_time(f[0]) for f in routines[:5])
+                         + ("…" if len(routines) > 5 else "") + ".", routines[0][0]))
+    for f in segs:
+        a0, a1, b0, b1, mov = f[:5]
         dur = a1 - a0
         sev = 3 if dur >= 30 else 2
         where = (f"plus loin dans la même vidéo ({fmt_time(b0)} → {fmt_time(b1)})" if same

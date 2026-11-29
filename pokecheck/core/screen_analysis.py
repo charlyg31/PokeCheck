@@ -76,6 +76,7 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
     F = rep.findings
     wild = all_wild_levels(versions)
     nick_species = {}
+    nick_species_at = {}
     kos_by_nick = {}
     obs_by_nick = {}
     pending_level = {}
@@ -121,6 +122,7 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
                                  ", ".join(f"{g.STAT_FR[k]} {v}" for k, v in d["stats"].items())))
             if key:
                 nick_species[d["name"]] = key
+                nick_species_at[(d["name"], e.t)] = key
                 nicks.set(d["name"], key, e.t)
                 obs_by_nick.setdefault(d["name"], []).append((e.t, d["level"], d["stats"]))
         elif e.kind == "igt":
@@ -133,39 +135,97 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
             f.source = "écran"
             F.append(f)
 
-    # DV par Pokémon suivi
+    # plusieurs Pokémon peuvent porter le même surnom (« A », « J »…) : on sépare les individus.
+    # Un Pokémon ne perd jamais de niveau et ses stats ne baissent jamais.
+    def compatible(prev, cur):
+        if cur[1] < prev[1]:
+            return False
+        for k, v in cur[2].items():
+            if k in prev[2] and v < prev[2][k]:
+                return False
+        if cur[1] == prev[1] and any(k in prev[2] and v != prev[2][k] for k, v in cur[2].items()):
+            return False      # même niveau, stats différentes : un autre Pokémon
+        return True
+
+    individuals = {}           # clé affichée -> (surnom, observations)
+    shared = set()
     for nick, obs in obs_by_nick.items():
+        groups = []
+        for o in sorted(obs, key=lambda o: o[0]):
+            for gr in reversed(groups):
+                if compatible(gr[-1], o):
+                    gr.append(o)
+                    break
+            else:
+                groups.append([o])
+        if len(groups) > 1:
+            shared.add(nick)
+        for k, gr in enumerate(groups):
+            individuals[nick if k == 0 else f"{nick} ({k + 1})"] = (nick, gr)
+    if shared:
+        F.append(Finding("écran", "nick_shared", 0, "Plusieurs Pokémon avec le même surnom",
+                         "Surnom(s) " + ", ".join(f"« {n} »" for n in sorted(shared)) + " porté(s) par plusieurs "
+                         "Pokémon (niveau qui baisse ou stats différentes au même niveau) : ils sont vérifiés "
+                         "séparément, sans compter les K.O., qu'on ne peut pas attribuer au bon Pokémon."))
+
+    # DV par Pokémon suivi
+    for key, (nick, obs) in individuals.items():
         last_t = max(o[0] for o in obs)
-        sp = nicks.at(nick, last_t) or nick_species.get(nick) or match_species(nick)
+        sp = (nicks.at(nick, last_t) if nick not in shared else None) or nick_species.get(nick) or match_species(nick)
+        if nick in shared:
+            sp = next((nick_species_at.get((nick, o[0])) for o in obs if nick_species_at.get((nick, o[0]))), sp)
         if not sp:
-            F.append(Finding("écran", "auto_dv_unknown", 0, f"Stats de « {nick} » lues mais espèce inconnue",
-                             "Ouvre le résumé de ce Pokémon une fois dans la run (ou renseigne-le dans le "
-                             "solveur de DV) pour que ses stats soient vérifiées."))
+            F.append(Finding("écran", "auto_dv_unknown", 0, f"Stats de « {key} » lues mais espèce inconnue",
+                             "Ouvre le résumé de ce Pokémon une fois dans la run (ou renseigne-le avec --surnom) "
+                             "pour que ses stats soient vérifiées."))
             continue
-        kos = sorted(kos_by_nick.get(nick, []))
-        observations = []
-        for t, lvl, stats in sorted(obs, key=lambda o: o[0]):
-            before = [(s, 1) for tk, s in kos if tk <= t]
-            se = g.statexp_from_kos(before)
-            # marge : partages d'expérience et K.O. hors champ ne sont pas visibles à l'écran
-            margin = max(64, int(max(se) * 0.15))
-            observations.append(g.StatObservation(lvl, stats, se, margin, f"niveau {lvl} à {fmt_time(t)}",
-                                                  nicks.at(nick, t) or sp))
+        kos = [] if nick in shared else sorted(kos_by_nick.get(nick, []))
+
+        def build(open_high):
+            observations = []
+            for t, lvl, stats in sorted(obs, key=lambda o: o[0]):
+                before = [(s_, 1) for tk, s_ in kos if tk <= t]
+                se = g.statexp_from_kos(before)
+                # marge : partages d'expérience et K.O. hors champ ne sont pas visibles à l'écran
+                margin = max(64, int(max(se) * 0.15))
+                if nick in shared:
+                    se, margin = (0, 0, 0, 0, 0), 0
+                observations.append(g.StatObservation(
+                    lvl, stats, se, margin, f"niveau {lvl} à {fmt_time(t)}",
+                    (nicks.at(nick, t) if nick not in shared else None) or sp, open_high or nick in shared))
+            return observations
+
+        observations = build(False)
         res = g.solve_dvs(sp, observations)
-        rep.dv[nick] = (sp, res, observations)
+        relaxed = False
+        if not res.possible:
+            # vitamines (PV Plus, Protéine, Fer, Carbone, Calcium) et K.O. hors champ ne se voient pas :
+            # on ne conclut « impossible » que si aucune stat exp, même très haute, ne convient
+            obs2 = build(True)
+            res2 = g.solve_dvs(sp, obs2)
+            if res2.possible:
+                res, observations, relaxed = res2, obs2, True
+        rep.dv[key] = (sp, res, observations)
+        if relaxed:
+            F.append(Finding("écran", "dv_needs_statexp", 1,
+                             f"Stats de « {key} » plus hautes que prévu ({g.sp_name(sp)})",
+                             "Les stats lues sont possibles, mais demandent plus d'expérience de stats que les K.O. "
+                             "vus dans la vidéo : vitamines, K.O. hors champ ou partage d'expérience. À vérifier "
+                             "seulement si le runner n'a utilisé aucune vitamine.",
+                             sorted(obs, key=lambda o: o[0])[-1][0]))
         for f in g.dv_findings(sp, res, observations):
             f.source = "écran"
-            f.title += f" (« {nick} », lu à l'écran)"
+            f.title += f" (« {key} », lu à l'écran)"
             if res.impossible_at is not None:
                 f.time_s = sorted(obs, key=lambda o: o[0])[res.impossible_at][0]
             F.append(f)
         # capturé à l'état sauvage ? (rencontre de la même espèce lue plus tôt dans la run)
         first_t = min(o[0] for o in obs)
-        sp0 = nicks.at(nick, first_t) or sp
+        sp0 = (nicks.at(nick, first_t) if nick not in shared else None) or sp
         wild_lv = [e.data.get("level") for e in events if e.kind == "wild" and e.t < first_t
                    and match_species(e.data["name"]) == sp0]
-        if wild_lv and res.possible:
-            f, keep = g.wild_dv_finding(sp0, res, versions, wild_lv[-1], f" (« {nick} »)")
+        if wild_lv and res.possible and not relaxed:
+            f, keep = g.wild_dv_finding(sp0, res, versions, wild_lv[-1], f" (« {key} »)")
             if f is not None:
                 F.append(f)
 
@@ -174,6 +234,8 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
         from .battle_check import parse_battles, check_hits
         stats_obs = {}
         for nick, obs in obs_by_nick.items():
+            if nick in shared:
+                continue          # plusieurs Pokémon sous ce nom : on ne sait pas lequel encaisse
             rows = [(t, lvl, st, nicks.at(nick, t) or nick_species.get(nick) or match_species(nick))
                     for t, lvl, st in sorted(obs, key=lambda o: o[0])]
             rows = [r for r in rows if r[3]]

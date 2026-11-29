@@ -15,7 +15,7 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from .models import Finding, fmt_time
+from .models import Finding, fix_frame, fmt_time, safe_crop
 
 GW, GH = 20, 28
 
@@ -163,7 +163,8 @@ def calibrate(path: str, rect, cp_time: float, cp_value: float, seconds: float =
         t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
         if t > cp_time + seconds + 1:
             break
-        g = segment(cv2.cvtColor(f[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY))
+        crop = safe_crop(f, x, y, w, h) if fix_frame(f) is not None else None
+        g = segment(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)) if crop is not None else None
         if g:
             frames.append((t, g))
     cap.release()
@@ -238,6 +239,7 @@ def read_timer(path: str, rect, model: TimerModel, every_s: float = 0.5, progres
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
     x, y, w, h = rect
     step = max(1, int(round(every_s * fps)))
+    size0 = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
     out = []
     i = 0
     while True:
@@ -248,9 +250,11 @@ def read_timer(path: str, rect, model: TimerModel, every_s: float = 0.5, progres
             break
         if i % step == 0:
             ok, f = cap.retrieve()
-            if ok:
+            f = fix_frame(f, size0) if ok else None
+            crop = safe_crop(f, x, y, w, h) if f is not None else None
+            if crop is not None:
                 t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
-                glyphs = segment(cv2.cvtColor(f[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY))
+                glyphs = segment(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY))
                 if glyphs:
                     s, conf = "", 1.0
                     for gl in glyphs:
@@ -275,6 +279,15 @@ def analyze_readings(readings: list, every_s: float = 0.5, claimed: float = 0.0)
                         f"Seulement {len(readings)} lecture(s) fiables.")]
     t = np.array([r[0] for r in readings])
     v = np.array([r[1] for r in readings])
+    # chiffre des heures hors de la zone lue (« 57:06 » au lieu de « 1:57:06 ») : le décalage timer - vidéo
+    # est presque constant, on rajoute les heures manquantes quand la lecture a une heure de retard
+    hours_added = 0
+    if v.max() < 3600 and t.max() > 3300:
+        d = v - t
+        base = float(np.median(((d[t < 3000] if (t < 3000).sum() >= 5 else d) + 1800) % 3600 - 1800))
+        k = np.round((t + base - v) / 3600).clip(0, 20)
+        v = v + 3600 * k
+        hours_added = int(k.max())
     off = v - t
     k = 5
     pad = np.pad(v, k // 2, mode="edge")
@@ -314,8 +327,16 @@ def analyze_readings(readings: list, every_s: float = 0.5, claimed: float = 0.0)
         i += 1
     final = float(np.max(v_f))
     F.append(Finding("timer", "ocr_summary", 0, "Lecture automatique du timer",
-                     f"{len(readings)} lectures fiables. Temps final lu : {fmt_time(final)}."))
+                     f"{len(readings)} lectures fiables. Temps final lu : {fmt_time(final)}."
+                     + (" Le chiffre des heures n'était pas dans la zone lue : il a été déduit de la durée "
+                        "de la vidéo." if hours_added else "")))
     if claimed and abs(final - claimed) > 1.0:
-        F.append(Finding("timer", "ocr_claimed", 2, "Temps final différent du temps annoncé",
-                         f"Le timer affiche {fmt_time(final)} à la fin, le temps annoncé est {fmt_time(claimed)}."))
+        diff = abs(final - claimed)
+        if diff <= 10:
+            F.append(Finding("timer", "ocr_claimed", 1, "Petit écart avec le temps annoncé",
+                             f"Le timer affiche {fmt_time(final)} à la fin, le temps annoncé est {fmt_time(claimed)} "
+                             f"({diff:.2f} s d'écart) : souvent un retiming par les modérateurs."))
+        else:
+            F.append(Finding("timer", "ocr_claimed", 2, "Temps final différent du temps annoncé",
+                             f"Le timer affiche {fmt_time(final)} à la fin, le temps annoncé est {fmt_time(claimed)}."))
     return F

@@ -144,7 +144,7 @@ def parse_battles(samples: list) -> list:
         if wild_en or wild_fr or fight:
             finish()
             st["trainer"] = fight
-            st["enemy"] = match_species(l1.split(" ", 1)[1].rstrip("!")) if (wild_en or wild_fr) else None
+            st["enemy"] = match_species((l1.split(" ", 1) + [""])[1].rstrip("!")) if (wild_en or wild_fr) else None
             st["p_stages"] = {"atk": 0, "def": 0, "spc": 0}
             st["p_scr"] = {"reflect": False, "ls": False}
             st["acc"] = False

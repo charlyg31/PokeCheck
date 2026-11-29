@@ -85,3 +85,24 @@ def parse_time(text: str) -> float:
     for p in parts:
         total = total * 60 + float(p)
     return total
+
+
+def fix_frame(f, size=None):
+    """Image lue dans la vidéo, ramenée à la taille du début (une VOD peut changer de résolution en cours
+    de route). None si l'image est vide ou illisible."""
+    if f is None or getattr(f, "size", 0) == 0 or f.ndim < 2:
+        return None
+    if size and (f.shape[1], f.shape[0]) != tuple(size):
+        import cv2
+        f = cv2.resize(f, tuple(size), interpolation=cv2.INTER_AREA)
+    return f
+
+
+def safe_crop(img, x, y, w, h):
+    """Découpe bornée à l'image ; None si la zone est vide."""
+    H, W = img.shape[:2]
+    x0, y0 = max(0, int(x)), max(0, int(y))
+    x1, y1 = min(W, int(x + w)), min(H, int(y + h))
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return None
+    return img[y0:y1, x0:x1]

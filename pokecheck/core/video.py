@@ -21,7 +21,7 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
-from .models import Finding, Regions, fmt_time
+from .models import Finding, Regions, fix_frame, fmt_time
 
 ProgressCb = Callable[[float, str], None]
 
@@ -119,7 +119,8 @@ def auto_detect_regions(path: str, samples: int = 80) -> Regions:
     for i in idxs:
         cap.set(cv2.CAP_PROP_POS_FRAMES, int(i))
         ok, f = cap.read()
-        if not ok:
+        f = fix_frame(f) if ok else None
+        if f is None:
             continue
         g = cv2.cvtColor(cv2.resize(f, (sw, sh), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
         frames.append(g.astype(np.float32))
@@ -287,6 +288,10 @@ class VideoAnalyzer:
             ok, frame = cap.read()
             if not ok:
                 break
+            frame = fix_frame(frame, (W, H))
+            if frame is None:            # image vide : on l'ignore au lieu de planter
+                i += 1
+                continue
             t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
             times.append(t)
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)

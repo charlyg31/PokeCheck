@@ -7,7 +7,7 @@ from typing import Optional
 
 from .. import __version__
 from . import gbscreen, timer_ocr
-from .compare import fingerprint, find_reuse, reuse_findings
+from .compare import classify_reuse, fingerprint, find_reuse, reuse_findings
 from .framing import find_game_rect
 from .models import Finding, Regions, fmt_time
 from .report import suspicion_score
@@ -107,7 +107,10 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
     if reuse and regions.game:
         progress(0.86, "Recherche de passages copiés…")
         fa = fingerprint(path, regions.game, lambda p, m: progress(0.86 + 0.13 * p, m))
-        findings += reuse_findings(find_reuse(fa, fa, same=True), "", True)
+        segs = find_reuse(fa, fa, same=True)
+        progress(0.99, "Vérification des passages identiques…")
+        segs = classify_reuse(segs, path, regions.game, path, regions.game, same=True)
+        findings += reuse_findings(segs, "", True)
     out["findings"] = [f.to_dict() for f in findings]
     out["score"], out["label"] = suspicion_score(findings)
     out["analysis_seconds"] = round(time.time() - t0, 1)

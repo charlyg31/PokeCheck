@@ -96,6 +96,7 @@ class StatObservation:
     uncertainty: int = 0           # marge +/- sur la stat exp (KO oubliés, etc.)
     label: str = ""
     species: Optional[str] = None  # espèce à ce moment-là (après évolution), sinon celle du solveur
+    open_high: bool = False        # stat exp peut être bien plus haute (vitamines, K.O. hors champ)
 
 
 @dataclass
@@ -128,7 +129,7 @@ def solve_dvs(species: str, observations: list) -> DVResult:
             if val is None:
                 continue
             se = ob.statexp[i]
-            lo, hi = max(0, se - ob.uncertainty), min(65535, se + ob.uncertainty)
+            lo, hi = max(0, se - ob.uncertainty), (65535 if ob.open_high else min(65535, se + ob.uncertainty))
             ok_dv = np.array([val in _stat_values(base[i], dv, ob.level, lo, hi, i == 0) for dv in range(16)])
             if i == 0:
                 hpd = ((combos[:, 0] & 1) << 3) | ((combos[:, 1] & 1) << 2) | ((combos[:, 2] & 1) << 1) | (combos[:, 3] & 1)

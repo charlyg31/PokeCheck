@@ -167,7 +167,10 @@ def main(argv=None):
             g = tuple(out["regions"]["game"]) if out["regions"].get("game") else None
             fa = fingerprint(path, g)
             fb = fingerprint(a.other, auto_detect_regions(a.other).game)
-            findings += reuse_findings(find_reuse(fa, fb), os.path.basename(a.other), False)
+            from .core.compare import classify_reuse
+            ob = auto_detect_regions(a.other).game
+            segs = classify_reuse(find_reuse(fa, fb), path, g, a.other, ob)
+            findings += reuse_findings(segs, os.path.basename(a.other), False)
         if a.runner:
             print("Historique speedrun.com…")
             try:

@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QPushButton, Q
 from ..core.models import Regions, Finding, fmt_time, parse_time
 from ..core.video import VideoAnalyzer, auto_detect_regions
 from ..core.checkpoints import Checkpoint, analyze_checkpoints
-from ..core.compare import fingerprint, find_reuse, reuse_findings
+from ..core.compare import classify_reuse, fingerprint, find_reuse, reuse_findings
 from ..core import timer_ocr, gbscreen
 from ..core.download import download_video
 from ..core.screen_analysis import analyze_events
@@ -523,7 +523,8 @@ class VideoTab(QWidget):
                 progress(0.85, "Empreinte de la vidéo…")
                 fa = fingerprint(self.path, game, lambda p, m: progress(0.85 + 0.07 * p, m))
                 if self_reuse:
-                    reuse += reuse_findings(find_reuse(fa, fa, same=True, min_seconds=min_s), "", True)
+                    reuse += reuse_findings(classify_reuse(find_reuse(fa, fa, same=True, min_seconds=min_s),
+                                                          self.path, game, self.path, game, same=True), "", True)
                 if other:
                     progress(0.92, "Empreinte de l'autre run…")
                     og = auto_detect_regions(other).game

@@ -8,7 +8,7 @@ import numpy as np
 
 from . import gen1 as g
 from .dsum import GB_FPS, DEFAULT_RATES, slot_likelihood, fit_rates, break_scores, replay
-from .models import Finding, fmt_time
+from .models import Finding, fix_frame, fmt_time, safe_crop
 
 
 def _is_battle(s) -> bool:
@@ -45,7 +45,10 @@ def flash_time(path: str, rect, t_text: float, fps_video: float) -> float | None
         t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
         if t > t_text:
             break
-        g_ = cv2.cvtColor(f[max(0, y):y + h, max(0, x):x + w], cv2.COLOR_BGR2GRAY)
+        crop = safe_crop(f, x, y, w, h) if fix_frame(f) is not None else None
+        if crop is None:
+            continue
+        g_ = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
         lum.append(float(cv2.resize(g_, (40, 36), interpolation=cv2.INTER_AREA).mean()))
         ts.append(t)
     cap.release()

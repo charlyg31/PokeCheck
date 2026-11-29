@@ -20,7 +20,7 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from .models import Finding, fmt_time
+from .models import Finding, fix_frame, fmt_time
 
 DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 
@@ -417,6 +417,7 @@ def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lamb
     cap = cv2.VideoCapture(path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+    size0 = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))) or None
     step = max(1, int(round(every_s * fps)))
     events = []
     last = {}
@@ -429,7 +430,8 @@ def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lamb
             break
         if i % step < 3:                      # 3 images consécutives par échantillon (médiane)
             ok, f = cap.retrieve()
-            if ok:
+            f = fix_frame(f, size0) if ok else None
+            if f is not None:
                 buf.append(f)
         if i % step == min(2, step - 1) and buf:
             f = buf[-1]
