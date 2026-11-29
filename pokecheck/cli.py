@@ -43,6 +43,47 @@ def _progress(prefix):
     return cb
 
 
+def save_framing_preview(path, regions, dest):
+    """Image de contrôle : 4 images de la vidéo avec les zones dessinées (pour vérifier le cadrage)."""
+    import cv2
+    import numpy as np
+    cap = cv2.VideoCapture(path)
+    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+    tiles = []
+    for frac in (0.02, 0.1, 0.4, 0.8):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(n * frac))
+        ok, f = cap.read()
+        if not ok:
+            continue
+        cols = {"game": (0, 200, 0), "webcam": (255, 150, 0), "timer": (0, 200, 255)}
+        for k, c in cols.items():
+            r = regions.get(k)
+            if r:
+                x, y, w, h = map(int, r)
+                cv2.rectangle(f, (x, y), (x + w, y + h), c, 3)
+        for r in regions.get("overlays") or []:
+            x, y, w, h = map(int, r)
+            cv2.rectangle(f, (x, y), (x + w, y + h), (200, 60, 255), 3)
+        f = cv2.resize(f, (960, int(f.shape[0] * 960 / f.shape[1])))
+        g = regions.get("game")
+        if g:
+            x, y, w, h = map(int, g)
+            cap_g = cap.get(cv2.CAP_PROP_POS_FRAMES)
+            cap.set(cv2.CAP_PROP_POS_FRAMES, cap_g - 1)
+            ok2, f2 = cap.read()
+            if ok2:
+                crop = cv2.resize(f2[max(0, y):y + h, max(0, x):x + w], (480, 432), interpolation=cv2.INTER_NEAREST)
+                pad = np.zeros((f.shape[0], 480, 3), np.uint8)
+                pad[:min(432, f.shape[0])] = crop[:min(432, f.shape[0])]
+                f = np.hstack([f, pad])
+        tiles.append(f)
+    cap.release()
+    if tiles:
+        w = max(t.shape[1] for t in tiles)
+        tiles = [np.pad(t, ((0, 0), (0, w - t.shape[1]), (0, 0))) for t in tiles]
+        cv2.imwrite(dest, np.vstack(tiles), [cv2.IMWRITE_JPEG_QUALITY, 85])
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="pokecheck --cli", description="Analyse d'une run Pokémon Gen 1 sans interface.")
     ap.add_argument("source", help="fichier vidéo ou lien YouTube / Twitch")
@@ -79,73 +120,42 @@ def main(argv=None):
             print("  ATTENTION :", LOW_RES_HELP)
     t_start = time.time()
     try:
-        regions = Regions(game=a.game, webcam=a.webcam, timer=a.timer, overlays=list(a.overlay))
-        if not regions.game:
-            print("Cadrage automatique (boîte de texte du début de run)…")
-            from .core.framing import find_game_rect
-            rect, conf = find_game_rect(path, progress=_progress("cadrage"))
-            if rect:
-                regions.game = rect
-                print(f"  écran de jeu : {rect} (confiance {conf:.2f})")
-        if not regions.game or not regions.overlays:
-            print("Détection automatique des autres zones…")
-            auto = auto_detect_regions(path)
-            if not regions.game:
-                regions.game = auto.game
-            if not regions.webcam:
-                regions.webcam = auto.webcam
-            if not regions.overlays:
-                regions.overlays = auto.overlays
-        print("Zones :", json.dumps(regions.to_dict()))
+        from .core.pipeline import analyze_full
         claimed = parse_time(a.claimed) if a.claimed else 0.0
-
-        print("Analyse de la vidéo…")
-        an = VideoAnalyzer(path, regions, not a.no_audio)
-        res = an.run(_progress("vidéo"))
-        findings = list(res.findings)
-        meta = {"Vidéo": a.source, "Durée de la vidéo": fmt_time(res.duration),
-                "Images analysées": f"{res.frame_count} à {res.fps:.2f} img/s",
-                "Zones": json.dumps(regions.to_dict()), "Version": "Jaune" if a.version == "y" else "Rouge/Bleu"}
+        regions = Regions(game=a.game, webcam=a.webcam, timer=a.timer, overlays=list(a.overlay))
+        cp = None
+        if a.timer_cp:
+            vt, val = a.timer_cp[0].split("=", 1)
+            cp = (parse_time(vt), parse_time(val))
+        versions = ("yellow",) if a.version == "y" else ("red", "blue")
+        out = analyze_full(path, versions, regions, cp, claimed, not a.no_audio, not a.no_screen,
+                           not a.no_reuse, _progress("analyse"))
+        print("Zones :", json.dumps(out["regions"]), "| confiance du cadrage :", out.get("framing_confidence"))
+        ss = out.get("screen_status") or {}
+        if ss:
+            print(f"Écran de jeu : x{ss.get('scale')} pixel vidéo par pixel Game Boy, texte lu dans "
+                  f"{ss.get('text_frames', 0) * 100:.0f} % des images" + ("" if ss.get("ok") else f" -> {ss.get('reason')}"))
+        from .core.models import Finding
+        findings = [Finding(**{k: v for k, v in f.items() if k != "severity_label"}) for f in out["findings"]]
+        meta = {"Vidéo": a.source, "Durée de la vidéo": fmt_time(out["duration"]),
+                "Images analysées": f"{out['frames']} à {out['fps']:.2f} img/s",
+                "Zones": json.dumps(out["regions"]), "Version": "Jaune" if a.version == "y" else "Rouge/Bleu"}
         if claimed:
             meta["Temps annoncé"] = a.claimed
-
-        if regions.timer and a.timer_cp:
-            print("Lecture automatique du timer…")
-            try:
-                vt, val = a.timer_cp[0].split("=", 1)
-                model = timer_ocr.calibrate(path, regions.timer, parse_time(vt), parse_time(val))
-                reads = timer_ocr.read_timer(path, regions.timer, model, progress=_progress("timer"))
-                findings += timer_ocr.analyze_readings(reads, claimed=claimed)
-            except Exception as e:
-                print("  timer illisible :", e)
-
-        journal = []
+        journal = out.get("timeline") or []
         charts = []
-        if regions.game and not a.no_screen:
-            print("Lecture de l'écran du jeu…")
-            rect = regions.game if a.game is None else gbscreen.refine_rect(path, regions.game)
-            print("  zone de jeu recalée :", rect)
-            smp = []
-            ev = gbscreen.scan_video(path, rect, progress=_progress("écran"), samples=smp)
-            rep = analyze_events(ev, ("yellow",) if a.version == "y" else ("red", "blue"), res.duration, smp, path, rect)
-            findings += rep.findings
-            journal = rep.timeline
-            if rep.rng is not None and rep.rng.crits:
-                from .core.rng_track import crit_chart_png
-                png = crit_chart_png(rep.rng.crits)
-                charts.append(("Courbe des coups critiques", png))
-                with open(os.path.join(a.out, "critiques.png"), "wb") as f:
-                    f.write(png)
-
-        if regions.game and (not a.no_reuse or a.other):
-            print("Recherche de passages copiés…")
-            fa = fingerprint(path, regions.game, _progress("empreinte"))
-            if not a.no_reuse:
-                findings += reuse_findings(find_reuse(fa, fa, same=True), "", True)
-            if a.other:
-                fb = fingerprint(a.other, auto_detect_regions(a.other).game)
-                findings += reuse_findings(find_reuse(fa, fb), os.path.basename(a.other), False)
-
+        if out.get("charts", {}).get("crits"):
+            import base64
+            png = base64.b64decode(out["charts"]["crits"])
+            charts.append(("Courbe des coups critiques", png))
+            with open(os.path.join(a.out, "critiques.png"), "wb") as f:
+                f.write(png)
+        if a.other:
+            from .core.compare import fingerprint, find_reuse, reuse_findings
+            g = tuple(out["regions"]["game"]) if out["regions"].get("game") else None
+            fa = fingerprint(path, g)
+            fb = fingerprint(a.other, auto_detect_regions(a.other).game)
+            findings += reuse_findings(find_reuse(fa, fb), os.path.basename(a.other), False)
         if a.runner:
             print("Historique speedrun.com…")
             try:
@@ -160,6 +170,9 @@ def main(argv=None):
             f.write(build_html(findings, meta, path, charts))
         with open(os.path.join(a.out, "rapport.json"), "w", encoding="utf-8") as f:
             f.write(build_json(findings, meta))
+        with open(os.path.join(a.out, "analyse_complete.json"), "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False)
+        save_framing_preview(path, out["regions"], os.path.join(a.out, "cadrage.jpg"))
         if journal:
             with open(os.path.join(a.out, "lu_a_l_ecran.txt"), "w", encoding="utf-8") as f:
                 f.writelines(f"{fmt_time(t)}\t{txt}\n" for t, txt in journal)

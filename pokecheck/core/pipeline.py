@@ -39,6 +39,12 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
             regions.overlays = [o for o in auto.overlays if not _overlap(o, regions.game)]
     res = VideoAnalyzer(path, regions, audio).run(lambda p, m: progress(0.05 + 0.45 * p, m))
     findings = list(res.findings)
+    if claimed and res.duration + 2 < claimed:
+        findings.append(Finding("vidéo", "shorter_than_claimed", 2, "Vidéo plus courte que le temps annoncé",
+                                f"La vidéo dure {fmt_time(res.duration)} pour un temps annoncé de {fmt_time(claimed)} "
+                                f"({fmt_time(claimed - res.duration)} de moins). Souvent une vidéo raccourcie ou montée après "
+                                "coup (version YouTube d'une diffusion), mais à vérifier : sur une vidéo continue de la run, "
+                                "c'est impossible."))
     out = {"pokecheck_version": __version__, "duration": res.duration, "fps": res.fps,
            "frames": res.frame_count, "regions": regions.to_dict(), "framing_confidence": framing_conf,
            "timeline": [], "charts": {}, "crits": [], "rng": {}}
