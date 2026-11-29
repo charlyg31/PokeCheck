@@ -43,11 +43,20 @@ a{color:var(--l2);text-underline-offset:3px}a:hover{color:var(--l3)}
 .top h1{font:600 40px/1 'Pixelify Sans',monospace;margin:0;color:var(--l3)}
 .top p{margin:6px 0 0;color:var(--mut);max-width:62ch}
 .stripe{height:6px;background:linear-gradient(var(--mag) 0 2px,transparent 2px 4px,#3b4a8c 4px 6px);margin:0 0 22px;border-radius:3px;opacity:.85}
-.boards{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 16px}
-.boards button{font:600 14px 'Atkinson Hyperlegible',sans-serif;color:var(--ink);background:var(--shell2);border:0;
- padding:8px 18px;border-radius:999px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.16);cursor:pointer}
-.boards button:active{box-shadow:inset 0 2px 0 rgba(0,0,0,.2)}
-.boards button[aria-selected=true]{background:var(--bezel);color:#fff}
+.games{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.games button{font:600 15px 'Atkinson Hyperlegible',sans-serif;color:var(--ink);background:var(--shell2);border:0;
+ padding:9px 18px;border-radius:999px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.16);cursor:pointer}
+.games button:active{box-shadow:inset 0 2px 0 rgba(0,0,0,.2)}
+.games button[aria-selected=true]{background:var(--bezel);color:#fff}
+.games button:focus-visible,.pick select:focus-visible,.search:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+.games small{font-weight:400;opacity:.75;margin-left:6px}
+[hidden]{display:none!important}
+.pick{display:flex;gap:6px 12px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
+.pick label{font-weight:700;font-size:14px;color:var(--mut)}
+.pick select{flex:1 1 260px;min-width:0;width:100%;max-width:560px;text-overflow:ellipsis;font:600 16px 'Atkinson Hyperlegible',sans-serif;color:var(--ink);
+ background:#e6e4dd;border:2px solid var(--line);border-radius:10px;padding:10px 12px}
+.boardtitle{font:600 22px/1.2 'Pixelify Sans',monospace;color:var(--l3);margin:6px 0 4px}
+@media (max-width:760px){.boardtitle{font-size:18px}}
 .search{width:100%;max-width:420px;padding:10px 14px;border:2px solid var(--line);border-radius:10px;background:#e6e4dd;
  font:inherit;margin:0 0 14px}
 .note{font-size:14px;color:var(--mut);max-width:80ch;margin:0 0 18px}
@@ -414,49 +423,95 @@ def build_site(folder: str = "pokecheck_resultats", top: int = 100):
     boards = defaultdict(list)
     for r in runs:
         boards[r["board"]].append(r)
-    order = sorted(boards, key=lambda b: (0 if "Red/Blue" in b and "Glitchless" in b else 1, b))
-    tabs, secs = [], []
-    for i, b in enumerate(order):
-        sid = "b-" + _slug(b)
-        tabs.append(f'<button role="tab" aria-selected="{str(i == 0).lower()}" aria-controls="{sid}" '
-                    f'data-t="{sid}">{E(b)}</button>')
-        rows = []
-        for r in sorted(boards[b], key=lambda x: (x["time"], x.get("rank", 9999)))[:top or None]:
-            res = results.get(r["id"])
-            a = (res or {}).get("analysis") or {}
-            if res is None:
-                status, bar = '<span class="chip wait">En attente</span>', ""
-            elif res.get("status") != "ok":
-                status, bar = '<span class="chip wait">Vidéo illisible</span>', ""
-            else:
-                pts = _points(res)
-                n2 = sum(1 for p in pts if p["severity"] >= 2)
-                partial = (a.get("screen_status") or {}).get("ok") is False
-                status = (f'<span class="chip a">{n2} moment{"s" if n2 > 1 else ""} à voir</span>' if n2
-                          else ('<span class="chip wait" title="L\'écran du jeu n\'a pas pu être lu">Analyse partielle</span>'
-                                if partial else '<span class="chip ok">Rien à signaler</span>'))
-                bar = svg_barcode(a.get("duration"), a.get("timeline") or [], pts)
-            href = f'runs/{r["id"]}.html' if res else (r.get("weblink") or "#")
-            rows.append(f'<tr data-href="{E(href)}" data-q="{E(" ".join(r["players"]).lower())}">'
-                        f'<td class="rank">{_medal(r.get("rank", 0))}</td>'
-                        f'<td class="runner"><a href="{E(href)}">{E(", ".join(r["players"]))}</a></td>'
-                        f'<td class="time">{fmt_time(r["time"])[:-3]}</td><td class="date">{E(r.get("date") or "")}</td>'
-                        f'<td class="bar">{bar}</td><td class="status">{status}</td></tr>')
-        secs.append(f'<section id="{sid}" role="tabpanel" {"hidden" if i else ""}><table class="lb"><thead><tr>'
-                    f'<th>Rang</th><th>Runner</th><th>Temps</th><th>Date</th><th>La run en un coup d\'œil</th>'
-                    f'<th>Analyse</th></tr></thead><tbody>{"".join(rows)}</tbody></table></section>')
+
+    def game_of(r):
+        gname = r.get("game", "")
+        low = gname.lower()
+        base = "Jaune" if ("yellow" in low or "jaune" in low) else ("Rouge / Bleu" if ("red" in low or "blue" in low)
+                                                                    else gname)
+        return ("Extensions " + base) if "extension" in low else base
+
+    def label_of(r):
+        return r.get("category", "?") + (f" ({r['subcategory']})" if r.get("subcategory") else "")
+
+    games = defaultdict(list)
+    for b, rs in boards.items():
+        games[game_of(rs[0])].append(b)
+    game_order = sorted(games, key=lambda g: (["Rouge / Bleu", "Jaune", "Extensions Rouge / Bleu",
+                                               "Extensions Jaune"] + [g]).index(g))
+
+    def analyzed(b):
+        return sum(1 for r in boards[b] if r["id"] in results)
+
+    def board_key(b):
+        cat = label_of(boards[b][0]).lower()
+        main = 0 if "glitchless" in cat and "any%" in cat else (1 if cat.startswith("any%") else 2)
+        return (0 if analyzed(b) else 1, main, -len(boards[b]), cat)
+
+    tabs, picks, secs = [], [], []
+    first_board = None
+    for gi, gname in enumerate(game_order):
+        gid = "g-" + _slug(gname)
+        bl = sorted(games[gname], key=board_key)
+        n_an = sum(analyzed(b) for b in bl)
+        tabs.append(f'<button role="tab" aria-selected="{str(gi == 0).lower()}" data-g="{gid}">{E(gname)}'
+                    f'<small>{len(bl)}</small></button>')
+        opts = []
+        for b in bl:
+            sid = "b-" + _slug(b)
+            first_board = first_board or sid
+            n = analyzed(b)
+            opts.append(f'<option value="{sid}">{E(label_of(boards[b][0]))} '
+                        f'({n} analysée{"s" if n > 1 else ""} sur {len(boards[b])})</option>')
+        picks.append(f'<div class="pick" data-g="{gid}" {"hidden" if gi else ""}>'
+                     f'<label for="sel-{gid}">Catégorie</label><select id="sel-{gid}">{"".join(opts)}</select></div>')
+        for b in bl:
+            sid = "b-" + _slug(b)
+            rows = []
+            for r in sorted(boards[b], key=lambda x: (x["time"], x.get("rank", 9999)))[:top or None]:
+                res = results.get(r["id"])
+                a = (res or {}).get("analysis") or {}
+                if res is None:
+                    status, bar = '<span class="chip wait">En attente</span>', ""
+                elif res.get("status") != "ok":
+                    status, bar = '<span class="chip wait">Vidéo illisible</span>', ""
+                else:
+                    pts = _points(res)
+                    n2 = sum(1 for p in pts if p["severity"] >= 2)
+                    partial = (a.get("screen_status") or {}).get("ok") is False
+                    status = (f'<span class="chip a">{n2} moment{"s" if n2 > 1 else ""} à voir</span>' if n2
+                              else ('<span class="chip wait" title="L\'écran du jeu n\'a pas pu être lu">Analyse partielle</span>'
+                                    if partial else '<span class="chip ok">Rien à signaler</span>'))
+                    bar = svg_barcode(a.get("duration"), a.get("timeline") or [], pts)
+                href = f'runs/{r["id"]}.html' if res else (r.get("weblink") or "#")
+                rows.append(f'<tr data-href="{E(href)}" data-q="{E(" ".join(r["players"]).lower())}">'
+                            f'<td class="rank">{_medal(r.get("rank", 0))}</td>'
+                            f'<td class="runner"><a href="{E(href)}">{E(", ".join(r["players"]))}</a></td>'
+                            f'<td class="time">{fmt_time(r["time"])[:-3]}</td><td class="date">{E(r.get("date") or "")}</td>'
+                            f'<td class="bar">{bar}</td><td class="status">{status}</td></tr>')
+            secs.append(f'<section id="{sid}" data-g="{gid}" {"" if sid == first_board else "hidden"}>'
+                        f'<h2 class="boardtitle">{E(gname)} : {E(label_of(boards[b][0]))}</h2>'
+                        f'<table class="lb"><thead><tr>'
+                        f'<th>Rang</th><th>Runner</th><th>Temps</th><th>Date</th><th>La run en un coup d\'œil</th>'
+                        f'<th>Analyse</th></tr></thead><tbody>{"".join(rows)}</tbody></table></section>')
     n_ok = sum(1 for d in results.values() if d.get("status") == "ok")
     body = f"""<div class="top"><div class="brand"><h1>PokeCheck</h1></div>
 <p>Les speedruns Pokémon Rouge, Bleu et Jaune de speedrun.com, analysées image par image : vidéo, écran du jeu,
 combats et RNG. {n_ok} run{"s" if n_ok > 1 else ""} analysée{"s" if n_ok > 1 else ""}.</p></div><div class="stripe"></div>
-<nav class="boards" role="tablist">{"".join(tabs)}</nav>
+<nav class="games" role="tablist" aria-label="Jeu">{"".join(tabs)}</nav>{"".join(picks)}
 <input class="search" type="search" placeholder="Chercher un runner" aria-label="Chercher un runner" oninput="q(this.value)">
-<p class="note">{DISCLAIMER} Dans la frise, chaque trait vert est une rencontre, un K.O. ou un level up ; chaque trait
-magenta, un moment à regarder.</p>{"".join(secs)}
+{"".join(secs)}<p class="note">{DISCLAIMER} Dans la frise, chaque trait vert est une rencontre, un K.O. ou un level up ;
+chaque trait magenta, un moment à regarder.</p>
 <script>
-document.querySelectorAll('.boards button').forEach(function(b){{b.onclick=function(){{
-document.querySelectorAll('.boards button').forEach(function(x){{x.setAttribute('aria-selected',x===b)}});
-document.querySelectorAll('section[role=tabpanel]').forEach(function(s){{s.hidden=s.id!==b.dataset.t}});}}}});
+function showBoard(id){{var sec=document.getElementById(id);if(!sec)return;var g=sec.dataset.g;
+document.querySelectorAll('.games button').forEach(function(x){{x.setAttribute('aria-selected',x.dataset.g===g)}});
+document.querySelectorAll('.pick').forEach(function(p){{p.hidden=p.dataset.g!==g;if(!p.hidden)p.querySelector('select').value=id}});
+document.querySelectorAll('section[data-g]').forEach(function(s){{s.hidden=s.id!==id}});
+try{{history.replaceState(null,'','#'+id)}}catch(e){{}}}}
+document.querySelectorAll('.games button').forEach(function(b){{b.onclick=function(){{
+var sel=document.querySelector('.pick[data-g="'+b.dataset.g+'"] select');showBoard(sel.options[0].value)}}}});
+document.querySelectorAll('.pick select').forEach(function(sel){{sel.onchange=function(){{showBoard(sel.value)}}}});
+if(location.hash.length>1)showBoard(location.hash.slice(1));
 document.querySelectorAll('tr[data-href]').forEach(function(tr){{tr.onclick=function(e){{if(e.target.tagName!=='A')location=tr.dataset.href}}}});
 function q(v){{v=v.toLowerCase();document.querySelectorAll('tr[data-q]').forEach(function(tr){{tr.style.display=tr.dataset.q.indexOf(v)>=0?'':'none'}})}}
 </script>"""
