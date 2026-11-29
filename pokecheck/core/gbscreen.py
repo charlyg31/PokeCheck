@@ -225,13 +225,22 @@ def igt(sc: Screen):
 
 def enemy_hp_pixels(gb: np.ndarray) -> Optional[int]:
     """Pixels remplis de la barre de PV adverse (48 max) : tuiles 4 à 9 de la ligne 2."""
-    bar = gb[16:24, 32:80].astype(np.float32)
-    mid = bar[3:5].mean(axis=0)              # 2 lignes du milieu de la barre
-    edge = bar[[1, 6]].mean()                # bords de la barre (foncés)
     bg = float(np.percentile(gb, 95))
-    if edge > bg - 40:
+    dark = float(np.percentile(gb, 3))
+    contrast = max(bg - dark, 1.0)
+    # l'écran peut être décalé d'un pixel (petit écran, cadrage au pixel près) : on cherche la barre à ±1
+    best = None
+    for dy in (0, -1, 1):
+        b = gb[16 + dy:24 + dy, 32:80].astype(np.float32)
+        e = float(b[[1, 6]].mean())
+        if best is None or e < best[0]:
+            best = (e, b)
+    edge, bar = best
+    mid = bar[3:5].mean(axis=0)              # 2 lignes du milieu de la barre
+    if bg - edge < max(25.0, 0.35 * contrast):
         return None                           # pas de barre visible
-    thr = (bg + float(mid.min())) / 2 if mid.min() < bg - 40 else bg - 40
+    lim = max(25.0, 0.3 * contrast)
+    thr = (bg + float(mid.min())) / 2 if mid.min() < bg - lim else bg - lim
     filled = mid < thr
     # la barre se remplit depuis la gauche : on compte les pixels contigus
     n = 0

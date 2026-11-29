@@ -252,7 +252,7 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
                 dmg = f" (barre {h.bar_before} → {h.bar_after} px)"
             rep.timeline.append((h.t, f"Attaque : {who} utilise {g.data()['moves'][h.move]['name']}"
                                  + (" — critique" if h.crit else "") + (" — raté" if h.missed else "") + dmg))
-        F.extend(check_hits(hits, stats_obs))
+        F.extend(check_hits(hits, stats_obs, nicks))
         rep.timeline.sort(key=lambda x: x[0])
         from .rng_track import track
         rep.rng = track(hits, nicks, stats_obs, rep.dv)

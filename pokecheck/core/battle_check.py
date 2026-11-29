@@ -89,11 +89,14 @@ def parse_battles(samples: list) -> list:
     pending: Optional[Hit] = None
     last_hp, prev_hp, last_bar, prev_bar = None, None, None, None
     stable_hp, stable_bar = None, None
+    bar_t = -1e9              # instant de la dernière lecture stable de la barre adverse
     prev_text = None
     last_used = None          # (attaquant, nom, attaque) de la dernière attaque comptée
     other_since = True        # un autre texte de combat est apparu depuis
 
     def reset_enemy():
+        nonlocal stable_bar, last_bar
+        stable_bar, last_bar = None, None     # jamais la barre d'un combat précédent
         st["e_stages"] = {"atk": 0, "def": 0, "spc": 0}
         st["e_scr"] = {"reflect": False, "ls": False}
         st["fresh"] = True
@@ -113,6 +116,7 @@ def parse_battles(samples: list) -> list:
         if s.e_bar is not None:
             if s.e_bar == last_bar:
                 stable_bar = s.e_bar
+                bar_t = s.t
             last_bar = s.e_bar
         if s.e_lv:
             st["e_lv"] = s.e_lv
@@ -123,8 +127,8 @@ def parse_battles(samples: list) -> list:
         if pending is not None:
             if pending.attacker == "enemy" and stable_hp is not None and s.t - pending.t > 0.3:
                 pending.hp_after = stable_hp
-            if pending.attacker == "player" and stable_bar is not None and s.t - pending.t > 0.3:
-                pending.bar_after = stable_bar
+            if pending.attacker == "player" and stable_bar is not None and bar_t > pending.t + 0.3:
+                pending.bar_after = stable_bar     # seulement une barre relue après le coup
             if s.t - pending.t > 8:
                 finish()
         text = (s.l1, s.l2)
@@ -174,7 +178,7 @@ def parse_battles(samples: list) -> list:
             if mv:
                 pending = Hit(s.t, "enemy" if enemy else "player", mv, st["enemy"], st["e_lv"], st["trainer"],
                               st["nick"], st["p_lv"], dict(st["p_stages"]), dict(st["e_stages"]),
-                              dict(st["p_scr"]), dict(st["e_scr"]), hp_before=stable_hp, bar_before=stable_bar,
+                              dict(st["p_scr"]), dict(st["e_scr"]), hp_before=stable_hp, bar_before=(stable_bar if s.t - bar_t < 2.0 else None),
                               enemy_fresh=st["fresh"], acc_tainted=st["acc"])
                 if not enemy:
                     st["fresh"] = False
@@ -215,8 +219,17 @@ def _player_stats(nick, t, observations):
     return best
 
 
-def check_hits(hits: list, observations: dict) -> list:
-    """observations : surnom -> [(t, niveau, stats, espèce)]."""
+def _adj(st, key, delta):
+    return max(-6, min(6, st[key] + delta))
+
+
+def check_hits(hits: list, observations: dict, species_at=None) -> list:
+    """observations : surnom -> [(t, niveau, stats, espèce)] ; species_at(surnom, t) : espèce à ce moment.
+
+    Un coup n'est déclaré impossible que s'il l'est aussi avec une marge pour ce que la lecture de l'écran a pu
+    rater : baisse ou hausse de stat non lue (Leer, Growl…), barre de PV à 2 pixels près.
+    Les stats du joueur ne servent que si elles ont été lues au même niveau et à la même espèce que pendant le coup.
+    """
     F = []
     checked = impossible = 0
     for h in hits:
@@ -230,14 +243,23 @@ def check_hits(hits: list, observations: dict) -> list:
         p_lvl, p_stats, p_sp = ps
         if not all(k in p_stats for k in ("atk", "def", "spc")):
             continue
-        dv_list = [g.TRAINER_DVS] if h.trainer else [(a, d, 0, c) for a in range(16) for d in range(16)
-                                                    for c in range(16)]
-        if h.attacker == "enemy" and h.hp_before is not None and h.hp_after is not None:
+        if h.player_level and h.player_level != p_lvl:
+            continue        # niveau pris depuis le dernier relevé : stats inconnues
+        if species_at is not None:
+            now = species_at(h.player_nick, h.t)
+            if now and now != p_sp:
+                continue    # évolution depuis le dernier relevé : stats recalculées par le jeu
+        lvl = h.player_level or p_lvl
+
+        def enemy_hit_ok(relaxed):
             obs = h.hp_before - h.hp_after
-            if obs <= 0:
-                continue
             ko = h.hp_after == 0
-            ok, rng = False, None
+            rng = None
+            crits = (h.crit,)
+            # une seule baisse de stat non lue : Défense du joueur (Leer, Tail Whip) ou Attaque adverse (Growl)
+            pairs = ((0, 0), (-1, 0), (0, -1)) if relaxed else ((0, 0),)
+            dv_list = [g.TRAINER_DVS] if h.trainer else [(a, d, 0, c) for a in range(16) for d in range(16)
+                                                        for c in range(16)]
             seen = set()
             for dvs in dv_list:
                 es = g.calc_stats(h.enemy_species, h.enemy_level, dvs)
@@ -245,76 +267,90 @@ def check_hits(hits: list, observations: dict) -> list:
                 if key in seen:
                     continue
                 seen.add(key)
-                att = g.Side(h.enemy_species, h.enemy_level, es["atk"], es["def"], es["spc"],
-                             h.e_stages["atk"], h.e_stages["def"], h.e_stages["spc"])
-                for bd in range(0, 3):
-                    dfn = g.Side(p_sp, h.player_level or p_lvl, p_stats["atk"], p_stats["def"], p_stats["spc"],
-                                 h.p_stages["atk"], h.p_stages["def"], h.p_stages["spc"], 0, bd, bd,
-                                 h.p_screens["reflect"], h.p_screens["ls"])
-                    tab = g.damage_table(att, dfn, h.move)
-                    vals = [d for (c, r), d in tab.items() if c == h.crit]
-                    if not vals:
-                        continue
-                    rng = (min(vals), max(vals)) if rng is None else (min(rng[0], min(vals)), max(rng[1], max(vals)))
-                    if (ko and obs <= max(vals)) or obs in vals:
-                        ok = True
-                        break
-                if ok:
-                    break
-            if rng is None:
-                continue
-            checked += 1
-            if not ok:
-                impossible += 1
-                F.append(Finding("écran", "auto_damage_impossible", 2,
-                                 f"Dégâts impossibles : {mv['name']} de {g.sp_name(h.enemy_species)}",
-                                 f"Lu à l'écran à {fmt_time(h.t)} : {obs} PV perdus "
-                                 f"({h.hp_before} → {h.hp_after}){' sur un coup critique' if h.crit else ''}, "
-                                 f"mais le jeu ne peut infliger que {rng[0]}-{rng[1]} dans cette situation "
-                                 "(tous les DV adverses et boosts de badge testés). À vérifier image par image.",
-                                 h.t))
-        elif h.attacker == "player" and h.enemy_fresh and h.bar_before == 48 and h.bar_after is not None:
-            drop_ok, any_calc = False, False
+                for da, dd in pairs:
+                    att = g.Side(h.enemy_species, h.enemy_level, es["atk"], es["def"], es["spc"],
+                                 _adj(h.e_stages, "atk", da), h.e_stages["def"], _adj(h.e_stages, "spc", da))
+                    for bd in range(0, 3):
+                        dfn = g.Side(p_sp, lvl, p_stats["atk"], p_stats["def"], p_stats["spc"],
+                                     h.p_stages["atk"], _adj(h.p_stages, "def", dd), _adj(h.p_stages, "spc", dd),
+                                     0, bd, bd, h.p_screens["reflect"], h.p_screens["ls"])
+                        tab = g.damage_table(att, dfn, h.move)
+                        vals = [d for (c, r), d in tab.items() if c in crits]
+                        if not vals:
+                            continue
+                        if not relaxed:
+                            rng = (min(vals), max(vals)) if rng is None else \
+                                (min(rng[0], min(vals)), max(rng[1], max(vals)))
+                        if (ko and obs <= max(vals)) or obs in vals:
+                            return True, rng
+            return False, rng
+
+        def player_hit_ok(relaxed):
+            crits = (h.crit,)
+            # une seule baisse ou hausse non lue : Défense adverse (Leer, Tail Whip / Harden, Defense Curl)
+            # ou Attaque du joueur (Growl)
+            pairs = ((0, 0), (0, -1), (0, 1), (-1, 0)) if relaxed else ((0, 0),)
+            tol = 2 if relaxed else 1
+            any_calc = False
             seen = set()
             for dvs in ([g.TRAINER_DVS] if h.trainer else
-                        [(a, d, s, c) for a in (0, 1) for s in (0, 1) for d in range(16) for c in range(16)]):
+                        [(a, d, s_, c) for a in (0, 1) for s_ in (0, 1) for d in range(16) for c in range(16)]):
                 es = g.calc_stats(h.enemy_species, h.enemy_level, dvs)
                 key = (es["hp"], es["def"], es["spc"])
                 if key in seen:
                     continue
                 seen.add(key)
-                dfn = g.Side(h.enemy_species, h.enemy_level, es["atk"], es["def"], es["spc"],
-                             h.e_stages["atk"], h.e_stages["def"], h.e_stages["spc"], 0, 0, 0,
-                             h.e_screens["reflect"], h.e_screens["ls"])
-                for bd in range(0, 3):
-                    att = g.Side(p_sp, h.player_level or p_lvl, p_stats["atk"], p_stats["def"], p_stats["spc"],
-                                 h.p_stages["atk"], h.p_stages["def"], h.p_stages["spc"], bd, 0, bd)
-                    tab = g.damage_table(att, dfn, h.move)
-                    for (c, r), d in tab.items():
-                        if c != h.crit:
-                            continue
-                        any_calc = True
-                        hp = max(0, es["hp"] - d)
-                        px = hp * 48 // es["hp"]
-                        if hp > 0 and px == 0:
-                            px = 1
-                        if abs(px - h.bar_after) <= 1:
-                            drop_ok = True
-                            break
-                    if drop_ok:
-                        break
-                if drop_ok:
-                    break
+                for da, dd in pairs:
+                    dfn = g.Side(h.enemy_species, h.enemy_level, es["atk"], es["def"], es["spc"],
+                                 h.e_stages["atk"], _adj(h.e_stages, "def", dd), _adj(h.e_stages, "spc", dd),
+                                 0, 0, 0, h.e_screens["reflect"], h.e_screens["ls"])
+                    for bd in range(0, 3):
+                        att = g.Side(p_sp, lvl, p_stats["atk"], p_stats["def"], p_stats["spc"],
+                                     _adj(h.p_stages, "atk", da), h.p_stages["def"], _adj(h.p_stages, "spc", da),
+                                     bd, 0, bd)
+                        tab = g.damage_table(att, dfn, h.move)
+                        for (c, r), d in tab.items():
+                            if c not in crits:
+                                continue
+                            any_calc = True
+                            hp = max(0, es["hp"] - d)
+                            px = hp * 48 // es["hp"]
+                            if hp > 0 and px == 0:
+                                px = 1
+                            if abs(px - h.bar_after) <= tol:
+                                return True, True
+            return False, any_calc
+
+        if h.attacker == "enemy" and h.hp_before is not None and h.hp_after is not None:
+            obs = h.hp_before - h.hp_after
+            if obs <= 0:
+                continue
+            ok, rng = enemy_hit_ok(False)
+            if rng is None:
+                continue
+            checked += 1
+            if not ok and not enemy_hit_ok(True)[0]:
+                impossible += 1
+                F.append(Finding("écran", "auto_damage_impossible", 2,
+                                 f"Dégâts impossibles : {mv['name']} de {g.sp_name(h.enemy_species)}",
+                                 f"Lu à l'écran à {fmt_time(h.t)} : {obs} PV perdus "
+                                 f"({h.hp_before} → {h.hp_after}){' sur un coup critique' if h.crit else ''}, "
+                                 f"mais le jeu ne peut infliger que {rng[0]}-{rng[1]} dans cette situation. Tous les DV "
+                                 "adverses, les boosts de badge et une baisse de stat non lue ont été testés. À vérifier image par image.", h.t))
+        elif h.attacker == "player" and h.enemy_fresh and h.bar_before == 48 and h.bar_after is not None \
+                and h.bar_after < 48:
+            # un coup qui touche enlève toujours au moins 1 pixel : une barre restée pleine n'a pas été relue
+            ok, any_calc = player_hit_ok(False)
             if not any_calc:
                 continue
             checked += 1
-            if not drop_ok:
+            if not ok and not player_hit_ok(True)[0]:
                 impossible += 1
                 F.append(Finding("écran", "auto_damage_impossible", 2,
                                  f"Dégâts impossibles : {mv['name']} sur {g.sp_name(h.enemy_species)}",
                                  f"Lu à l'écran à {fmt_time(h.t)} : la barre de PV adverse passe de 48 à "
                                  f"{h.bar_after} pixels{' sur un coup critique' if h.crit else ''}, ce qu'aucun DV "
-                                 "adverse ni jet de dégâts ne permet. À vérifier image par image.", h.t))
+                                 "adverse ni jet de dégâts ne permet, même avec une baisse de stat non lue. À vérifier image par image.", h.t))
     if checked:
         F.append(Finding("écran", "auto_damage_summary", 0, "Dégâts vérifiés automatiquement",
                          f"{checked} coup(s) vérifié(s) à partir de l'écran, {impossible} impossible(s)."))

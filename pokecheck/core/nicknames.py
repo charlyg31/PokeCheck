@@ -252,6 +252,9 @@ class NickTracker:
             return
         # attaque d'un Pokémon du joueur dont l'envoi n'a pas été vu (début de vidéo coupé…)
         if (l2.startswith("used ") or l2.startswith("lance ")) and not (l1.startswith("Enemy") or l1.endswith("ennemi")):
+            from .battle_check import match_move
+            if not match_move(l2.split(" ", 1)[1].rstrip("!.")):
+                return            # « MISTY used SUPER POTION! » : un dresseur qui utilise un objet
             nick = norm(l1)
             if nick and "?" not in nick and not self.unresolved and \
                     (self.active is None or self.active.nick != nick):
