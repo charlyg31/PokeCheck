@@ -474,7 +474,11 @@ def build_site(folder: str = "pokecheck_resultats", top: int = 100):
                 if res is None:
                     status, bar = '<span class="chip wait">En attente</span>', ""
                 elif res.get("status") != "ok":
-                    status, bar = '<span class="chip wait">Vidéo illisible</span>', ""
+                    err = (res.get("error") or "").lower()
+                    gone = any(k in err for k in ("does not exist", "unavailable", "private", "removed", "404"))
+                    status = '<span class="chip wait">Vidéo supprimée</span>' if gone else \
+                        '<span class="chip wait">Vidéo illisible</span>'
+                    bar = ""
                 else:
                     pts = _points(res)
                     n2 = sum(1 for p in pts if p["severity"] >= 2)

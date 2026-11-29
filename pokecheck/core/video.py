@@ -218,16 +218,18 @@ def limit_flood(findings: list, duration: float) -> list:
     by = defaultdict(list)
     for f in findings:
         by[f.kind].append(f)
-    limit = max(8, int(duration / 3600 * 12))
+    hours = max(duration / 3600, 1e-6)
     out = []
     for kind, lst in by.items():
+        # une run truquée a quelques coupures, pas des dizaines : seuil plus bas pour les coupures
+        limit = max(4, int(hours * 2)) if kind == "splice" else max(8, int(hours * 12))
         strong = [f for f in lst if f.severity >= 1]
         if len(strong) > limit:
             for f in lst:
                 f.severity = 0
             out.extend(lst[:10])
             out.append(Finding("vidéo", "flood", 1, f"Indice « {lst[0].title} » beaucoup trop fréquent",
-                               f"{len(lst)} occurrences ({len(lst) / max(duration / 3600, 1e-6):.0f} par heure). Une "
+                               f"{len(lst)} occurrences ({len(lst) / hours:.0f} par heure). Une "
                                "vraie run truquée n'en a que quelques-unes : c'est presque sûrement une zone mal "
                                "réglée ou une vidéo très compressée. Ces indices ont été mis en « Info » ; corrige "
                                "les zones et relance l'analyse."))
@@ -576,6 +578,10 @@ class VideoAnalyzer:
                     sharp_alone += 1
                 continue
             sev = 3 if (len(strong) >= 2 or "overlay" in sig) else 2
+            if sig <= {"freeze", "game", "sharp"}:
+                # image figée puis changement d'écran : c'est aussi ce que donne chaque transition (combat,
+                # menu, porte) quand la source perd des images ou que le jeu reste sur un écran fixe
+                sev = 1
             res.findings.append(Finding(
                 "vidéo", "splice", sev, "Coupure probable (plusieurs indices au même instant)",
                 "Au même moment : " + ", ".join(names.get(s, s) for s in sorted(sig)) +
