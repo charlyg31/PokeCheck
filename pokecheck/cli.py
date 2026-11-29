@@ -122,6 +122,8 @@ def main(argv=None):
             print("  ATTENTION :", LOW_RES_HELP)
     t_start = time.time()
     try:
+        from .core.download import ensure_readable
+        path = ensure_readable(path, _progress("conversion"))
         from .core.pipeline import analyze_full
         claimed = parse_time(a.claimed) if a.claimed else 0.0
         regions = Regions(game=a.game, webcam=a.webcam, timer=a.timer, overlays=list(a.overlay))

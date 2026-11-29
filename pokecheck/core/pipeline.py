@@ -21,6 +21,8 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
     """Retourne un dictionnaire JSON-sérialisable avec tout le résultat."""
     progress = progress or (lambda p, m: None)
     t0 = time.time()
+    from .download import ensure_readable
+    path = ensure_readable(path, progress)
     regions = regions or Regions()
     framing_conf = None
     if not regions.game:
@@ -38,6 +40,9 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
         if not regions.overlays:
             regions.overlays = [o for o in auto.overlays if not _overlap(o, regions.game)]
     res = VideoAnalyzer(path, regions, audio).run(lambda p, m: progress(0.05 + 0.45 * p, m))
+    if res.duration < 5 or len(res.times) < 50:
+        raise RuntimeError(f"Vidéo illisible : seulement {len(res.times)} image(s) lue(s) "
+                           f"({fmt_time(res.duration)}), l'analyse n'aurait aucune valeur")
     findings = list(res.findings)
     if claimed and res.duration + 2 < claimed:
         findings.append(Finding("vidéo", "shorter_than_claimed", 2, "Vidéo plus courte que le temps annoncé",
