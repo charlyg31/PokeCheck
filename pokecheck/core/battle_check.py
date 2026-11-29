@@ -70,6 +70,15 @@ class Hit:
     acc_tainted: bool = False    # précision / esquive modifiée pendant ce combat
 
 
+def _same_name(a: str, b: str) -> bool:
+    a, b = a.strip().rstrip("!?"), b.strip().rstrip("!?")
+    return len(a) == len(b) and all(x == y or "?" in (x, y) for x, y in zip(a, b))
+
+
+def _letters(text: str) -> int:
+    return sum(c.isalpha() for c in text)
+
+
 def parse_battles(samples: list) -> list:
     from .screen_analysis import match_species
     hits = []
@@ -81,6 +90,8 @@ def parse_battles(samples: list) -> list:
     last_hp, prev_hp, last_bar, prev_bar = None, None, None, None
     stable_hp, stable_bar = None, None
     prev_text = None
+    last_used = None          # (attaquant, nom, attaque) de la dernière attaque comptée
+    other_since = True        # un autre texte de combat est apparu depuis
 
     def reset_enemy():
         st["e_stages"] = {"atk": 0, "def": 0, "spc": 0}
@@ -121,6 +132,12 @@ def parse_battles(samples: list) -> list:
             continue
         prev_text = text
         l1, l2 = s.l1, s.l2
+        is_used = l2.startswith("used ") or l2.startswith("lance ")
+        same_attack = re.search(r"Critical|critique|effective|efficace|missed|échoué|affect", l1 + " " + l2)
+        if not is_used and not same_attack and _letters(l1 + l2) >= 4:
+            # vrai nouveau texte (pas l'écran vide d'une animation, ni une lecture brouillée)
+            if not (last_used and _same_name(l1, last_used[1]) and not l2.strip()):
+                other_since = True
         wild_en = l1.startswith("Wild") and "appeared" in l2
         wild_fr = l1.startswith("Un ") and l2.startswith("sauvage")
         fight = "to fight" in l2 or "se battre" in l2
@@ -140,10 +157,16 @@ def parse_battles(samples: list) -> list:
             finish()
             st["nick"] = (l1.split("!", 1)[1] if "!" in l1 and not l1.startswith("En avant") else l2).strip().rstrip("!")
             st["p_stages"] = {"atk": 0, "def": 0, "spc": 0}
-        elif l2.startswith("used ") or l2.startswith("lance "):
-            finish()
+        elif is_used:
             mv = match_move(l2.split(" ", 1)[1].rstrip("!."))
             enemy = l1.startswith("Enemy") or l1.endswith(" ennemi")
+            if mv:
+                key = ("enemy" if enemy else "player", l1, mv)
+                if last_used and not other_since and last_used[0] == key[0] and last_used[2] == mv \
+                        and _same_name(l1, last_used[1]):
+                    continue      # même texte relu (écriture lettre par lettre, flash, lettre mal lue)
+                last_used, other_since = key, False
+            finish()
             if enemy:
                 sp = match_species(l1[6:] if l1.startswith("Enemy") else l1[:-7])
                 if sp:
