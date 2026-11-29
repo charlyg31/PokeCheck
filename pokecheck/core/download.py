@@ -3,6 +3,11 @@ import os
 
 
 def download_video(url: str, folder: str, progress=None, max_height: int = 1080):
+    if os.path.isfile(url):                # fichier local : copié comme un téléchargement (supprimé après)
+        import shutil
+        dst = os.path.join(folder, os.path.basename(url))
+        shutil.copy(url, dst)
+        return dst
     try:
         import yt_dlp
     except ImportError as e:

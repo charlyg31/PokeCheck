@@ -28,6 +28,13 @@ l'analyse (vidéo, audio, écran du jeu, combats, DV, RNG, critiques, passages c
 Options : `--jeu Yellow`, `--categorie Glitchless`, `--top 100` (défaut ; 0 = tous), `--limite 20`, `--hauteur 1080`
 (défaut), `--hacks` pour inclure les ROM hacks (exclues par défaut : leurs données de jeu diffèrent).
 
+Plusieurs vidéos en même temps : `--instances 4` lance 4 analyses en parallèle, chacune dans son propre
+processus (environ 2 Go de mémoire et un cœur par instance, plus la place des vidéos téléchargées).
+Chaque ligne du journal commence par le numéro de l'instance ; une run qui plante n'arrête pas les autres.
+```
+./lancer.sh --batch --nouvelles --instances 4 --site
+```
+
 Si l'écran du jeu n'a pas pu être lu (cadrage incertain, écran trop petit, jeu différent), la run est marquée
 « Analyse partielle » avec la raison, au lieu de « Rien à signaler ».
 

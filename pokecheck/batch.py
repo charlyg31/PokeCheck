@@ -3,7 +3,8 @@
   python -m pokecheck --batch --nouvelles          # n'analyse que les runs sans résultat
   python -m pokecheck --batch --tout               # recalcule toutes les runs
 Options : --dossier DOSSIER (défaut pokecheck_resultats), --portee classement|toutes, --top N,
-          --jeu TEXTE, --categorie TEXTE, --limite N, --reessayer (refait les runs en erreur), --site
+          --jeu TEXTE, --categorie TEXTE, --limite N, --reessayer (refait les runs en erreur), --site,
+          --instances N (analyse N vidéos en même temps, chacune dans son propre processus)
 Chaque run donne resultats/<id>.json ; la vidéo est téléchargée dans un dossier temporaire puis supprimée.
 On peut arrêter (Ctrl+C) et relancer : avec --nouvelles, il reprend où il s'était arrêté.
 """
@@ -25,8 +26,11 @@ from .core.models import fmt_time
 from .core.src_api import SrcClient, player_name
 
 
+_TAG = ""          # préfixe des lignes de journal d'une instance (« [2] »)
+
+
 def log(msg):
-    print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
+    print(f"[{datetime.now():%H:%M:%S}]{_TAG} {msg}", flush=True)
 
 
 def video_url(run: dict):
@@ -148,6 +152,73 @@ def analyze_one(run: dict, out_dir: str, history_cache: dict, max_height: int = 
     return result
 
 
+def save_result(res_dir: str, result: dict):
+    rid = result["run"]["id"]
+    tmp = os.path.join(res_dir, f"{rid}.json.tmp.{os.getpid()}")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False)
+    os.replace(tmp, os.path.join(res_dir, f"{rid}.json"))
+
+
+# ---------------------------------------------------------------- plusieurs instances
+_W = {}            # état propre à chaque processus de travail
+
+
+def _worker_init(threads: int, counter, lock):
+    """Chaque instance : son numéro, son cache d'historique, et sa part des cœurs du processeur."""
+    global _TAG
+    with lock:
+        counter.value += 1
+        n = counter.value
+    _TAG = f" [{n}]"
+    _W["history"] = {}
+    try:
+        import cv2
+        cv2.setNumThreads(threads)
+    except Exception:
+        pass
+
+
+def _worker_run(job):
+    run, out_dir, res_dir, max_height, label = job
+    log(label)
+    t = time.time()
+    try:
+        result = analyze_one(run, out_dir, _W["history"], max_height)
+    except BaseException as e:            # ne jamais perdre une instance sur une run qui plante
+        result = {"run": run, "status": "erreur", "error": str(e), "pokecheck_version": __version__,
+                  "analyzed_at": datetime.now().isoformat(timespec="seconds")}
+    save_result(res_dir, result)
+    return run["id"], result["status"], time.time() - t
+
+
+def run_parallel(jobs: list, instances: int):
+    import multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    ctx = mp.get_context("spawn")         # pas de fork : OpenCV et ffmpeg n'aiment pas être dupliqués
+    counter, lock = ctx.Value("i", 0), ctx.Lock()
+    threads = max(1, (os.cpu_count() or 2) // instances)
+    t0, done = time.time(), 0
+    ex = ProcessPoolExecutor(max_workers=instances, mp_context=ctx, initializer=_worker_init,
+                             initargs=(threads, counter, lock))
+    try:
+        futs = [ex.submit(_worker_run, j) for j in jobs]
+        for fu in as_completed(futs):
+            done += 1
+            try:
+                rid, status, dt = fu.result()
+                msg = f"{rid} {status} en {fmt_time(dt)}"
+            except Exception as e:
+                msg = f"instance arrêtée : {e}"
+            el = time.time() - t0
+            log(f"[{done}/{len(jobs)}] {msg} — reste environ {fmt_time(el / done * (len(jobs) - done))}")
+    except KeyboardInterrupt:
+        log("Arrêt demandé : les analyses en cours sont abandonnées (relance avec --nouvelles pour reprendre).")
+        ex.shutdown(wait=False, cancel_futures=True)
+        raise
+    ex.shutdown(wait=True)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="pokecheck --batch", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -166,6 +237,9 @@ def main(argv=None):
     ap.add_argument("--hacks", action="store_true", help="inclure les ROM hacks (Red ++…) : leurs données de jeu "
                                                        "diffèrent, la lecture des règles du jeu y est peu fiable")
     ap.add_argument("--site", action="store_true", help="génère le site à la fin")
+    ap.add_argument("--instances", "--parallele", type=int, default=1,
+                    help="nombre de vidéos analysées en même temps (défaut 1). Compte environ 2 Go de mémoire "
+                         "et un cœur de processeur par instance, plus l'espace disque des vidéos téléchargées")
     a = ap.parse_args(argv)
 
     res_dir = os.path.join(a.dossier, "resultats")
@@ -195,14 +269,18 @@ def main(argv=None):
     log(f"{len(runs)} run(s) avec vidéo, {len(todo)} à analyser ({'tout recalculer' if a.tout else 'nouvelles'}).")
     history_cache = {}
     t0 = time.time()
-    for k, r in enumerate(todo, 1):
+    n_inst = max(1, min(a.instances, len(todo) or 1))
+    if n_inst > 1:
+        log(f"{n_inst} instances en parallèle.")
+        jobs = [(r, a.dossier, res_dir, a.hauteur,
+                 f"{r['board']} — #{r.get('rank', '?')} {', '.join(r['players'])} {fmt_time(r['time'])}")
+                for r in todo]
+        run_parallel(jobs, n_inst)
+    for k, r in enumerate(todo if n_inst == 1 else [], 1):
         log(f"[{k}/{len(todo)}] {r['board']} — #{r.get('rank', '?')} {', '.join(r['players'])} "
             f"{fmt_time(r['time'])}")
         result = analyze_one(r, a.dossier, history_cache, a.hauteur)
-        tmp = os.path.join(res_dir, f"{r['id']}.json.tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(result, f, ensure_ascii=False)
-        os.replace(tmp, os.path.join(res_dir, f"{r['id']}.json"))
+        save_result(res_dir, result)
         el = time.time() - t0
         log(f"  {result['status']} — moyenne {fmt_time(el / k)} par run, reste environ {fmt_time(el / k * (len(todo) - k))}")
     if a.site:
