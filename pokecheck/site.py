@@ -21,6 +21,7 @@ from datetime import date, datetime
 
 from . import __version__
 from .core.models import fmt_time
+from .exports import CSV_NAME, DIR as DL_DIR, ZIP_NAME, human_size, write_exports
 
 L0, L1, L2, L3 = "#9bbc0f", "#8bac0f", "#306230", "#0f380f"     # les 4 verts de l'écran
 MAG, AMB = "#9b2257", "#b8720f"                                  # bouton A/B, remarque
@@ -115,6 +116,14 @@ details{margin-top:8px}details summary{cursor:pointer;color:var(--l2);font-weigh
 .log .px{display:inline-block;width:86px;color:var(--l2)}
 .warn{border-left:6px solid var(--amb);background:#e9e2cf;padding:10px 14px;border-radius:0 10px 10px 0;font-size:14px;max-width:90ch;margin:0 0 26px}
 .back{display:inline-block;margin:22px 0 8px;font-weight:700}
+.dl{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:0 0 18px}
+.dl a,.dl button{font:600 14px 'Atkinson Hyperlegible',sans-serif;color:var(--l3);background:transparent;cursor:pointer;
+ border:2px solid var(--l2);border-radius:10px;padding:7px 14px;text-decoration:none;display:inline-flex;gap:8px;align-items:center}
+.dl a:hover,.dl button:hover{background:var(--l2);color:var(--l0)}
+.dl a:focus-visible,.dl button:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+.dl svg{flex:none}.dl small{font-weight:400;opacity:.8}
+@media print{.back,.dl,footer,.games,.pick,.search{display:none!important}body{background:#fff}
+ details>div{display:block!important}}
 footer{color:var(--mut);font-size:13px;padding:30px 0 40px}
 @media (prefers-reduced-motion:no-preference){.lcd .big{animation:boot .9s steps(6) both}}
 @keyframes boot{from{filter:blur(3px);transform:scale(.98)}to{filter:none;transform:none}}
@@ -135,6 +144,10 @@ def _page(title, body, depth=0):
 <link rel="stylesheet" href="{up}style.css"></head><body><div class="wrap">{body}
 <footer>Généré le {datetime.now():%d/%m/%Y à %H:%M} avec PokeCheck {__version__}.
 <a href="{up}methode.html">Comment l'analyse fonctionne</a></footer></div></body></html>"""
+
+
+DL_ICON = ('<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" shape-rendering="crispEdges">'
+           '<path fill="currentColor" d="M6 0h2v7h2l-3 4-3-4h2zM0 12h14v2H0z"/></svg>')
 
 
 def _video_url(video, t):
@@ -419,6 +432,11 @@ def build_site(folder: str = "pokecheck_resultats", top: int = 100):
     for rid, res in results.items():
         with open(os.path.join(out, "runs", f"{rid}.html"), "w", encoding="utf-8") as f:
             f.write(_run_page(res))
+    exp = write_exports(out, runs, results, DISCLAIMER)
+    downloads = (f'<div class="dl"><a href="{DL_DIR}/{ZIP_NAME}" download>{DL_ICON}Tous les comptes rendus '
+                 f'<small>.zip, {exp["n"]} run{"s" if exp["n"] > 1 else ""}, {human_size(exp["zip"])}</small></a>'
+                 f'<a href="{DL_DIR}/{CSV_NAME}" download>{DL_ICON}Tableau récapitulatif <small>.csv, Excel</small></a>'
+                 f'</div>') if results else ""
 
     boards = defaultdict(list)
     for r in runs:
@@ -503,7 +521,7 @@ def build_site(folder: str = "pokecheck_resultats", top: int = 100):
 <p>Les speedruns Pokémon Rouge, Bleu et Jaune de speedrun.com, analysées image par image : vidéo, écran du jeu,
 combats et RNG. {n_ok} run{"s" if n_ok > 1 else ""} analysée{"s" if n_ok > 1 else ""}.</p></div><div class="stripe"></div>
 <nav class="games" role="tablist" aria-label="Jeu">{"".join(tabs)}</nav>{"".join(picks)}
-<input class="search" type="search" placeholder="Chercher un runner" aria-label="Chercher un runner" oninput="q(this.value)">
+{downloads}<input class="search" type="search" placeholder="Chercher un runner" aria-label="Chercher un runner" oninput="q(this.value)">
 {"".join(secs)}<p class="note">{DISCLAIMER} Dans la frise, chaque trait vert est une rencontre, un K.O. ou un level up ;
 chaque trait magenta, un moment à regarder.</p>
 <script>
@@ -547,6 +565,10 @@ def _run_page(res):
 <div class="ab" aria-hidden="true"><div><b>{n2}</b><span>à voir</span></div><div><b>{n_checks}</b><span>vérifiés</span></div></div></div>
 <p class="note"><a href="{E(video)}" target="_blank" rel="noopener">Voir la vidéo</a> ou
 <a href="{E(r.get("weblink") or "#")}" target="_blank" rel="noopener">la run sur speedrun.com</a>.</p>
+<div class="dl"><a href="../{DL_DIR}/{E(r["id"])}.txt" download>{DL_ICON}Compte rendu <small>.txt</small></a>
+<a href="../{DL_DIR}/{E(r["id"])}.json" download>{DL_ICON}Données complètes <small>.json</small></a>
+<button type="button" onclick="document.querySelectorAll('details').forEach(function(d){{d.open=true}});window.print()">
+{DL_ICON}Enregistrer en PDF</button></div>
 <div class="warn">{DISCLAIMER}</div>"""
     if res.get("status") != "ok":
         return _page(f"{who} {fmt_time(r['time'])}", hero + f'<section class="blk"><h2>Vidéo illisible</h2>'

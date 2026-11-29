@@ -20,6 +20,10 @@ Linux / macOS : `./lancer.sh`
 ./lancer.sh --site pokecheck_resultats     # régénère seulement le site
 ```
 
+Sur le site, chaque run a ses boutons « Compte rendu » (.txt), « Données complètes » (.json) et « Enregistrer en
+PDF » ; la page d'accueil propose l'archive de tous les comptes rendus (.zip) et un tableau récapitulatif (.csv,
+pour Excel). Tout est dans `site/telechargements/`, régénéré à chaque `--site`.
+
 Pour chaque run vérifiée des jeux Gen 1 (record actuel de chaque joueur, ou `--portee toutes`), PokeCheck
 télécharge la vidéo (720p par défaut) dans un dossier temporaire, cadre l'écran automatiquement, fait toute
 l'analyse (vidéo, audio, écran du jeu, combats, DV, RNG, critiques, passages copiés, historique du runner),
