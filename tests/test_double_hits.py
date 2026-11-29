@@ -29,3 +29,15 @@ got = [(h.attacker, h.move, h.crit) for h in hits]
 assert got == [("player", "TACKLE", True), ("enemy", "GUST", False),
                ("player", "TACKLE", False), ("player", "TACKLE", False)], got
 print("ok :", got)
+
+# Thrash : « N's thrashing about! » est une nouvelle attaque de N ; son critique n'appartient pas au coup adverse
+seq = [S(0.0, "Wild GOLDEEN", "appeared!"),
+       S(1.0, "A", "used THRASH!"), S(2.0, "Enemy GOLDEEN", "used PECK!"),
+       S(3.0, "A's", "thrashing about!"), S(3.4, "Critical hit!", ""),
+       S(4.0, "Enemy GOLDEEN", "used PECK!"),
+       S(5.0, "Enemy GOLDEEN", "is fast asleep!"), S(5.4, "Critical hit!", ""),   # lecture parasite
+       S(6.0, "A's", "thrashing about!"), S(7.0, "Enemy GOLDEEN", "used PECK!")]
+got = [(h.attacker, h.move, h.crit) for h in parse_battles(seq)]
+assert got == [("player", "THRASH", False), ("enemy", "PECK", False), ("player", "THRASH", True),
+               ("enemy", "PECK", False), ("player", "THRASH", False), ("enemy", "PECK", False)], got
+print("Thrash ok :", got)

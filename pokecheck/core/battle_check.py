@@ -79,13 +79,20 @@ def _letters(text: str) -> int:
     return sum(c.isalpha() for c in text)
 
 
+# textes du jeu (pret/pokered, einstein95/pokered-fr) où un Pokémon agit sans « X used Y! »
+CONTINUE = ("thrashing about", "attack continues", "cogne à fond", "attaque encore")
+INTERRUPT = ("must recharge", "fast asleep", "can't move", "hurt itself", "its confusion", "fully paralyzed",
+             "flinched", "unleashed energy", "is confused", "folie lui", "envoie la sauce", "dort", "paralysé",
+             "a peur", "doit se reposer", "est confus")
+
+
 def parse_battles(samples: list) -> list:
     from .screen_analysis import match_species
     hits = []
     st = {"trainer": False, "enemy": None, "e_lv": None, "nick": "", "p_lv": None,
           "p_stages": {"atk": 0, "def": 0, "spc": 0}, "e_stages": {"atk": 0, "def": 0, "spc": 0},
           "p_scr": {"reflect": False, "ls": False}, "e_scr": {"reflect": False, "ls": False},
-          "fresh": True, "owner": None, "stat": None, "acc": False}
+          "fresh": True, "owner": None, "stat": None, "acc": False, "last_mv": {"player": None, "enemy": None}}
     pending: Optional[Hit] = None
     last_hp, prev_hp, last_bar, prev_bar = None, None, None, None
     stable_hp, stable_bar = None, None
@@ -137,7 +144,8 @@ def parse_battles(samples: list) -> list:
         prev_text = text
         l1, l2 = s.l1, s.l2
         is_used = l2.startswith("used ") or l2.startswith("lance ")
-        same_attack = re.search(r"Critical|critique|effective|efficace|missed|échoué|affect", l1 + " " + l2)
+        same_attack = re.search(r"Critical|critique|effective|efficace|missed|échoué|affect|Hit the enemy|times!|"
+                                r"touché|fois!", l1 + " " + l2)
         if not is_used and not same_attack and _letters(l1 + l2) >= 4:
             # vrai nouveau texte (pas l'écran vide d'une animation, ni une lecture brouillée)
             if not (last_used and _same_name(l1, last_used[1]) and not l2.strip()):
@@ -161,6 +169,27 @@ def parse_battles(samples: list) -> list:
             finish()
             st["nick"] = (l1.split("!", 1)[1] if "!" in l1 and not l1.startswith("En avant") else l2).strip().rstrip("!")
             st["p_stages"] = {"atk": 0, "def": 0, "spc": 0}
+        elif any(c in l2 for c in CONTINUE):
+            # Thrash / Petal Dance, attaques qui continuent (Wrap, Fire Spin…) : nouvelle attaque, même coup
+            enemy = l1.startswith("Enemy") or l1.endswith(" ennemi") or l1.endswith(" ennemi's")
+            side = "enemy" if enemy else "player"
+            mv = st["last_mv"][side]
+            user = l1[:-2] if l1.endswith("'s") else l1
+            key = (side, user + "#suite", mv)
+            if last_used and not other_since and last_used[:3] == key:
+                continue
+            finish()
+            last_used, other_since = key, False
+            if mv:
+                pending = Hit(s.t, side, mv, st["enemy"], st["e_lv"], st["trainer"], st["nick"], st["p_lv"],
+                              dict(st["p_stages"]), dict(st["e_stages"]), dict(st["p_scr"]), dict(st["e_scr"]),
+                              hp_before=stable_hp, bar_before=(stable_bar if s.t - bar_t < 2.0 else None),
+                              enemy_fresh=st["fresh"] and not enemy, acc_tainted=st["acc"])
+                if not enemy:
+                    st["fresh"] = False
+        elif any(c in l1 + " " + l2 for c in INTERRUPT):
+            # le Pokémon n'attaque pas (sommeil, recharge, paralysie, confusion) : rien à coller au coup précédent
+            finish()
         elif is_used:
             mv = match_move(l2.split(" ", 1)[1].rstrip("!."))
             enemy = l1.startswith("Enemy") or l1.endswith(" ennemi")
@@ -176,6 +205,7 @@ def parse_battles(samples: list) -> list:
                 if sp:
                     st["enemy"] = sp
             if mv:
+                st["last_mv"]["enemy" if enemy else "player"] = mv
                 pending = Hit(s.t, "enemy" if enemy else "player", mv, st["enemy"], st["e_lv"], st["trainer"],
                               st["nick"], st["p_lv"], dict(st["p_stages"]), dict(st["e_stages"]),
                               dict(st["p_scr"]), dict(st["e_scr"]), hp_before=stable_hp, bar_before=(stable_bar if s.t - bar_t < 2.0 else None),
