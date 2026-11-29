@@ -161,7 +161,8 @@ def auto_detect_regions(path: str, samples: int = 80) -> Regions:
             best, best_score = c, score
     if best:
         regions.game = to_orig(best)
-        rest = [c for c in active if c is not best and c[4] > 0.01 * sw * sh]
+        # une webcam a une forme d'image (4:3, 16:9, carré) : une colonne étroite, ce sont des splits
+        rest = [c for c in active if c is not best and c[4] > 0.01 * sw * sh and 0.9 <= c[2] / max(c[3], 1) <= 2.0]
         if rest:
             regions.webcam = to_orig(rest[0])
 
@@ -425,8 +426,17 @@ class VideoAnalyzer:
         if has["webcam"]:
             dup &= m["webcam"] < 0.3
         dup[0] = False
-        frozen = [(a, b) for a, b in segments(dup, min_len=int(fps * 0.5))
+        dup_rate = float(dup.mean())
+        m["dup_rate"] = dup_rate
+        # source à faible nombre d'images par seconde : des images dupliquées partout, ce n'est pas un gel
+        min_freeze = 1.5 if dup_rate < 0.2 else 3.0
+        frozen = [(a, b) for a, b in segments(dup, min_len=int(fps * min_freeze))
                   if t[a] > 5 and t[min(b, n - 1)] < res.duration - 5]
+        if dup_rate >= 0.2:
+            F.append(Finding("vidéo", "low_fps_source", 0, "Beaucoup d'images dupliquées",
+                             f"{dup_rate * 100:.0f} % des images sont identiques à la précédente : la source tournait à "
+                             "un nombre d'images par seconde plus faible que la vidéo. Seuls les gels de plus de 3 s "
+                             "sont retenus."))
         if live:
             for s_, e in frozen:
                 dur = (e - s_) / fps

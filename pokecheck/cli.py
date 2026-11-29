@@ -72,6 +72,11 @@ def main(argv=None):
         temp = tempfile.mkdtemp(prefix="pokecheck_")
         print("Téléchargement de la vidéo…")
         path = download_video(a.source, temp, _progress("téléchargement"))
+        from .core.download import video_height, LOW_RES_HELP
+        hgt = video_height(path)
+        print(f"  vidéo obtenue en {hgt}p")
+        if hgt and hgt < 720:
+            print("  ATTENTION :", LOW_RES_HELP)
     t_start = time.time()
     try:
         regions = Regions(game=a.game, webcam=a.webcam, timer=a.timer, overlays=list(a.overlay))

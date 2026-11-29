@@ -113,7 +113,16 @@ def analyze_one(run: dict, out_dir: str, history_cache: dict, max_height: int = 
             if time.time() - last[0] > 30:
                 last[0] = time.time()
                 log(f"  {p * 100:5.1f} %  {m}")
+        from .core.download import video_height, LOW_RES_HELP
+        h = video_height(path)
+        result["downloaded_height"] = h
+        if h and h < max_height * 0.7:
+            log(f"  ATTENTION : vidéo obtenue en {h}p seulement. {LOW_RES_HELP}")
         result["analysis"] = analyze_full(path, versions, claimed=run["time"], progress=prog)
+        if h and h < max_height * 0.7:
+            result["analysis"]["findings"].insert(0, {
+                "source": "vidéo", "kind": "low_res", "severity": 0, "severity_label": "Info",
+                "title": f"Vidéo analysée en {h}p seulement", "detail": LOW_RES_HELP, "time_s": None, "end_s": None})
     except Exception as e:
         result["status"] = "erreur"
         result["error"] = f"{e}"
