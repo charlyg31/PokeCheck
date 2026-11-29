@@ -62,3 +62,44 @@ def run(fr=False):
 
 run()
 run(fr=True)
+
+
+# --- trois Pokémon nommés « J » : le niveau affiché en combat dit lequel est sur le terrain ---------
+def S2(t, l1, l2="", hud=None, p_lv=None, e_lv=None):
+    return SimpleNamespace(t=t, l1=l1, l2=l2, hud=hud, p_hp=None, e_bar=None, e_lv=e_lv, p_lv=p_lv)
+
+
+def catch(t, sp_text, lv):
+    return [S2(t, f"Wild {sp_text}", "appeared!", e_lv=lv),
+            S2(t + 3, "All right!", f"{sp_text} was", e_lv=lv),
+            S2(t + 5, "Do you want to", "give a nickname", e_lv=lv),
+            S2(t + 6, "give a nickname", f"to {sp_text}?", e_lv=lv)]
+
+
+def fight(t, lv, n=3, crit_every=0):
+    out = [S2(t, "Wild PIDGEY", "appeared!", e_lv=4), S2(t + 1, "Go! J!", "", hud="J"),
+           S2(t + 1.4, "", "", hud="J", p_lv=lv)]
+    for k in range(n):
+        tt = t + 2 + 3 * k
+        out.append(S2(tt, "J", "used TACKLE!", hud="J", p_lv=lv))
+        if crit_every and k % crit_every == 0:
+            out.append(S2(tt + 1, "Critical hit!", "", hud="J", p_lv=lv))
+        out.append(S2(tt + 2, "Enemy PIDGEY", "used GUST!", hud="J", p_lv=lv))
+    return out
+
+
+seq = (catch(0, "RATTATA", 3) + fight(20, 3) +
+       [S2(32, "J grew", "to level 4!", hud="J", p_lv=3)] +
+       catch(100, "SPEAROW", 5) + fight(120, 5) +            # 2e « J »
+       fight(200, 4) +                                        # le Rattata revient (niveau 4)
+       catch(300, "DIGLETT", 6) + fight(320, 6) +             # 3e « J »
+       fight(400, 5) + fight(500, 4))
+tr = track_samples(seq)
+want = {25: "RATTATA", 125: "SPEAROW", 205: "RATTATA", 325: "DIGLETT", 405: "SPEAROW", 505: "RATTATA"}
+got = {t: tr.at("J", t) for t in want}
+assert got == want, (got, tr.timeline)
+rep = analyze_events([], ("red", "blue"), 600, seq)
+ps = sorted({(round(c.p, 4)) for c in rep.rng.crits if c.side == "player"})
+exp = sorted({round(g.crit_chance(g.sp(s)["base"][3], False), 4) for s in ("RATTATA", "SPEAROW", "DIGLETT")})
+assert ps == exp, (ps, exp)
+print("3 « J » ok :", tr.timeline)

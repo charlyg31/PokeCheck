@@ -123,7 +123,7 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
             if key:
                 nick_species[d["name"]] = key
                 nick_species_at[(d["name"], e.t)] = key
-                nicks.set(d["name"], key, e.t)
+                nicks.set(d["name"], key, e.t, d["level"])
                 obs_by_nick.setdefault(d["name"], []).append((e.t, d["level"], d["stats"]))
         elif e.kind == "igt":
             rep.timeline.append((e.t, f"IGT affiché : {int(d['value'] // 3600)}:{int(d['value'] % 3600 // 60):02d}"))
