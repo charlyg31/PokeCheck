@@ -43,7 +43,8 @@ def fingerprint(path: str, game_rect, progress=None) -> Fingerprint:
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
     W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    x, y, w, h = game_rect if game_rect else (0, 0, W, H)
+    x, y, w, h = [int(round(v)) for v in game_rect] if game_rect else (0, 0, W, H)
+    x0, y0, x1, y1 = max(0, x), max(0, y), min(W, x + w), min(H, y + h)
     step = max(1, int(round(fps / SAMPLE_FPS)))
     times, feats, hashes = [], [], []
     i = 0
@@ -55,7 +56,7 @@ def fingerprint(path: str, game_rect, progress=None) -> Fingerprint:
             ok, f = cap.retrieve()
             if not ok:
                 break
-            g = cv2.cvtColor(f[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY)
+            g = cv2.cvtColor(f[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
             s = cv2.resize(g, (16, 15), interpolation=cv2.INTER_AREA).astype(np.float32)
             s = (s - s.mean()) / (s.std() + 1.0)
             feats.append(s.flatten())

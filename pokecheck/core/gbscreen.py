@@ -11,6 +11,7 @@ Positions reprises de pret/pokered :
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -75,6 +76,17 @@ class Font:
                     continue
                 tiles.append(t)
                 chars.append(codes[code])
+        # versions floutées de chaque lettre : une capture floue ressemble plus à elles qu'à la lettre nette
+        extra_t, extra_c = [], []
+        for t, ch in zip(tiles, chars):
+            big = cv2.resize(t.reshape(8, 8).astype(np.float32), (32, 32), interpolation=cv2.INTER_NEAREST)
+            for sigma in (2.0, 3.6):
+                bl = cv2.resize(cv2.GaussianBlur(big, (0, 0), sigma), (8, 8), interpolation=cv2.INTER_AREA)
+                extra_t.append(bl.reshape(-1))
+                extra_c.append(ch)
+        self.n_sharp = len(tiles)             # les premières sont les lettres nettes (servent à l'alignement)
+        tiles = list(tiles) + extra_t
+        chars = chars + extra_c
         self.chars = chars
         self.T, _ = _norm_tiles(np.array(tiles))
         self.digit_idx = np.array([i for i, c in enumerate(chars) if c.isdigit()])
@@ -103,21 +115,33 @@ class Screen:
 
 
 def to_gb(frame_bgr, rect) -> np.ndarray:
-    H, W = frame_bgr.shape[:2]
-    x, y, w, h = [int(v) for v in rect]
-    x0, y0 = max(0, x), max(0, y)
-    x1, y1 = min(W, x + w), min(H, y + h)
-    if x1 - x0 < 16 or y1 - y0 < 16:
+    """Écran Game Boy 160 x 144 extrait de la vidéo. La zone peut être à virgule (sous-pixel) et dépasser
+    du bord de la vidéo (écran coupé) : la partie manquante est remplie en blanc au lieu de déformer l'image."""
+    x, y, w, h = [float(v) for v in rect]
+    if w < 16 or h < 16:
         return np.full((144, 160), 255, np.uint8)
-    g = cv2.cvtColor(frame_bgr[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
-    return cv2.resize(g, (160, 144), interpolation=cv2.INTER_AREA)
+    g = frame_bgr if frame_bgr.ndim == 2 else cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+    up = max(4, int(math.ceil(w / 160)))        # suréchantillonnage puis moyenne : pas de crénelage
+    sx, sy = w / (160 * up), h / (144 * up)
+    M = np.float32([[sx, 0, x + sx / 2 - 0.5], [0, sy, y + sy / 2 - 0.5]])
+    big = cv2.warpAffine(g, M, (160 * up, 144 * up), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                         borderMode=cv2.BORDER_CONSTANT, borderValue=255)
+    return cv2.resize(big, (160, 144), interpolation=cv2.INTER_AREA)
 
 
-def read_screen(gb: np.ndarray, min_conf: float = 0.72) -> Screen:
+def to_gb_multi(frames, rect) -> np.ndarray:
+    """Médiane de plusieurs images consécutives : le texte reste affiché, le bruit de compression s'en va."""
+    if len(frames) == 1:
+        return to_gb(frames[0], rect)
+    return np.median(np.stack([to_gb(f, rect) for f in frames]), axis=0).astype(np.uint8)
+
+
+def read_screen(gb: np.ndarray, min_conf: float = 0.72, sharp_only: bool = False) -> Screen:
     f = font()
     t = gb.reshape(18, 8, 20, 8).transpose(0, 2, 1, 3).reshape(18, 20, 64)
     tn, sd = _norm_tiles(t)
-    corr = tn.reshape(-1, 64) @ f.T.T                      # (360, N)
+    T = f.T[:f.n_sharp] if sharp_only else f.T
+    corr = tn.reshape(-1, 64) @ T.T                        # (360, N)
     best = corr.argmax(axis=1)
     bc = corr.max(axis=1)
     rows, confs, cells = [], [], []
@@ -125,9 +149,10 @@ def read_screen(gb: np.ndarray, min_conf: float = 0.72) -> Screen:
         s, cl = "", []
         for c in range(20):
             k = r * 20 + c
-            if sd[r, c] < 6:
-                tok = " "
-            elif bc[k] >= min_conf:
+            blurred = best[k] >= f.n_sharp
+            if sd[r, c] < 6 or (sd[r, c] < 16 and bc[k] < 0.6):
+                tok = " "                          # case vide (les bords flous des lettres voisines y bavent)
+            elif bc[k] >= (0.82 if blurred else min_conf):
                 tok = f.chars[best[k]]
                 confs.append(bc[k])
             else:
@@ -146,13 +171,13 @@ def read_number(sc: Screen, row: int, c0: int, c1: int, min_conf: float = 0.7) -
     s = ""
     ended = False
     for c in range(c0, c1 + 1):
-        if sc.std[row, c] < 6:
+        cr = T @ sc.tiles[row, c]
+        if sc.std[row, c] < 6 or (sc.std[row, c] < 20 and float(cr.max()) < 0.6):
             if s:
                 ended = True
             continue
         if ended:
             return None
-        cr = T @ sc.tiles[row, c]
         k = int(cr.argmax())
         if cr[k] < min_conf:
             return None
@@ -217,10 +242,14 @@ def enemy_hp_pixels(gb: np.ndarray) -> Optional[int]:
     return n
 
 
+def _clean(line: str) -> str:
+    return re.sub(r"(?<=[A-Za-zé!.])\?(?=[A-Za-z0-9])", " ", line)
+
+
 def text_event(sc: Screen):
     """Textes anglais (pret/pokered) et français (einstein95/pokered-fr)."""
-    l1 = sc.text(14, 1, 19)
-    l2 = sc.text(16, 1, 19)
+    l1 = _clean(sc.text(14, 1, 19))
+    l2 = _clean(sc.text(16, 1, 19))
     m = re.match(r"^Wild\s+(\S+)", l1)
     if m:
         return ("wild", m.group(1).rstrip("!"), None)
@@ -261,20 +290,22 @@ def refine_rect(path: str, rect, samples: int = 60, progress=None):
     def score(r):
         if r in cache:
             return cache[r]
-        if r[0] < 0 or r[1] < 0 or r[0] + r[2] > FW or r[1] + r[3] > FH:
-            cache[r] = -1.0       # hors de l'image
+        ix = max(0.0, min(FW, r[0] + r[2]) - max(0, r[0]))
+        iy = max(0.0, min(FH, r[1] + r[3]) - max(0, r[1]))
+        if r[2] <= 0 or r[3] <= 0 or ix * iy < 0.6 * r[2] * r[3]:
+            cache[r] = -1.0       # écran surtout hors de la vidéo : impossible
             return -1.0
         s = 0.0
         for f in frames:
-            sc = read_screen(to_gb(f, r))
-            s += sum(ch not in " ?" for row in sc.grid for ch in row) * sc.conf ** 4
+            sc = read_screen(to_gb(f, r), sharp_only=True)
+            s += sum(math.sqrt(sum(ch not in " ?" for ch in row)) for row in sc.grid) * sc.conf ** 4
         cache[r] = s
         return s
 
     def to_rect(e):
         return (e[0], e[1], e[2] - e[0], e[3] - e[1])
 
-    x, y, w, h = (int(round(v)) for v in rect)
+    x, y, w, h = (float(round(v)) for v in rect)
     best = (x, y, x + w, y + h)          # bords gauche, haut, droit, bas
     bs = score(to_rect(best))
     px = max(1, int(round(w / 160)))     # taille d'un pixel Game Boy dans la vidéo
@@ -295,7 +326,9 @@ def refine_rect(path: str, rect, samples: int = 60, progress=None):
                         best, bs = cand, sc
     # finition : recherche exhaustive à ±2 px sur les images qui contiennent du texte
     text_frames = [f for f in frames
-                   if sum(ch not in " ?" for row in read_screen(to_gb(f, to_rect(best))).grid for ch in row) > 6]
+                   if sum(ch not in " ?" for row in read_screen(to_gb(f, to_rect(best)), sharp_only=True).grid
+                          for ch in row) > 6]
+    all_frames = list(frames)
     if text_frames:
         frames[:] = text_frames[:20]
         cache.clear()
@@ -309,7 +342,25 @@ def refine_rect(path: str, rect, samples: int = 60, progress=None):
                         sc = score(to_rect(cand))
                         if sc > bs:
                             best, bs = cand, sc
-    return to_rect(best)
+        # finition sous-pixel (indispensable pour un petit écran : 1 pixel vidéo = 2/3 de pixel Game Boy),
+        # sur toutes les images : le haut de l'écran (stats, niveaux, PV) doit être aligné autant que le bas
+        frames[:] = all_frames
+        cache.clear()
+        bs = score(to_rect(best))
+        for step in (1.0, 0.5, 0.25):
+            improved = True
+            while improved:
+                improved = False
+                for k in range(4):
+                    for sgn in (1, -1):
+                        cand = list(best)
+                        cand[k] += sgn * step
+                        cand = tuple(cand)
+                        sc = score(to_rect(cand))
+                        if sc > bs:
+                            best, bs, improved = cand, sc, True
+    r = to_rect(best)
+    return tuple(round(float(v), 2) for v in r)
 
 
 def readability(path: str, rect, samples: int = 160):
@@ -320,10 +371,14 @@ def readability(path: str, rect, samples: int = 160):
     chars, with_text = [], 0
     for i in np.linspace(n * 0.01, max(1, n * 0.99 - 1), samples).astype(int):
         cap.set(cv2.CAP_PROP_POS_FRAMES, int(i))
-        ok, f = cap.read()
-        if not ok:
+        fr = []
+        for _ in range(3):
+            ok, f = cap.read()
+            if ok:
+                fr.append(f)
+        if not fr:
             continue
-        sc = read_screen(to_gb(f, rect))
+        sc = read_screen(to_gb_multi(fr, rect))
         k = sum(ch not in " ?" for row in sc.grid for ch in row)
         chars.append(k)
         with_text += k >= 12
@@ -366,20 +421,27 @@ def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lamb
     events = []
     last = {}
     i = 0
+    buf = []
     while True:
         if cancel():
             break
         if not cap.grab():
             break
-        if i % step == 0:
+        if i % step < 3:                      # 3 images consécutives par échantillon (médiane)
             ok, f = cap.retrieve()
             if ok:
+                buf.append(f)
+        if i % step == min(2, step - 1) and buf:
+            f = buf[-1]
+            ok = True
+            frames3, buf = buf, []
+            if ok:
                 t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
-                gbi = to_gb(f, rect)
+                gbi = to_gb_multi(frames3, rect)
                 sc = read_screen(gbi)
                 if samples is not None:
-                    l1 = sc.text(14, 1, 19)
-                    l2 = sc.text(16, 1, 19)
+                    l1 = _clean(sc.text(14, 1, 19))
+                    l2 = _clean(sc.text(16, 1, 19))
                     php = read_number(sc, 10, 11, 13)
                     pmax = read_number(sc, 10, 15, 17)
                     samples.append(Sample(t, l1, l2, sc.text(7, 10, 20), php, pmax,

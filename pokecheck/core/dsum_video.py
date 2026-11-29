@@ -36,7 +36,7 @@ def flash_time(path: str, rect, t_text: float, fps_video: float) -> float | None
     """Moment exact du début de la rencontre : le flash d'écran avant la transition de combat."""
     cap = cv2.VideoCapture(path)
     cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, t_text - 7) * 1000)
-    x, y, w, h = rect
+    x, y, w, h = [int(round(v)) for v in rect]
     lum, ts = [], []
     while True:
         ok, f = cap.read()

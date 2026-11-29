@@ -45,6 +45,12 @@ L'écran de jeu est trouvé grâce à un repère présent au début de chaque ru
 (intro du Prof. Chen, menus), toujours à la même place sur l'écran Game Boy. Elle est cherchée à toutes les
 échelles dans les 6 premières minutes, puis la zone est recalée au pixel près sur la grille des tuiles.
 
+La lecture fonctionne aussi sur les vidéos difficiles :
+- écran coupé en haut ou sur un bord par le layout (la partie visible suffit) ;
+- petit écran (moins de 2 pixels vidéo par pixel Game Boy) : recalage au quart de pixel ;
+- vidéo floue ou très compressée : lecture sur la médiane de 3 images consécutives et polices floutées ;
+- palettes colorées (Super Game Boy, GBC, émulateur).
+
 ## Mode ligne de commande (serveur sans écran)
 
 ```
