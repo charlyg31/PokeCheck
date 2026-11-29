@@ -95,6 +95,7 @@ class StatObservation:
     statexp: tuple                 # 5 stat exp (calculées depuis le journal)
     uncertainty: int = 0           # marge +/- sur la stat exp (KO oubliés, etc.)
     label: str = ""
+    species: Optional[str] = None  # espèce à ce moment-là (après évolution), sinon celle du solveur
 
 
 @dataclass
@@ -120,6 +121,7 @@ def solve_dvs(species: str, observations: list) -> DVResult:
     alive = np.ones(len(combos), bool)
     first_bad = None
     for k, ob in enumerate(observations):
+        base = sp(ob.species or species)["base"]      # les DV restent les mêmes après une évolution
         mask = np.ones(len(combos), bool)
         for i, st in enumerate(STATS):
             val = ob.stats.get(st)

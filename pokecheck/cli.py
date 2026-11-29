@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 
-from .core import gbscreen, timer_ocr
+from .core import gbscreen, gen1 as g, timer_ocr
 from .core.compare import fingerprint, find_reuse, reuse_findings
 from .core.models import Regions, fmt_time, parse_time
 from .core.report import build_html, build_json, suspicion_score
@@ -97,6 +97,8 @@ def main(argv=None):
                     help="partie fixe et bien contrastée de l'overlay (répétable)")
     ap.add_argument("--version", choices=["rb", "y"], default="rb", help="rb = Rouge/Bleu, y = Jaune")
     ap.add_argument("--claimed", help="temps annoncé, ex. 1:43:40")
+    ap.add_argument("--surnom", action="append", default=[],
+                    help="espèce d'un Pokémon renommé si elle n'est pas trouvée seule, ex. --surnom A=NIDORAN_M")
     ap.add_argument("--runner", help="pseudo speedrun.com pour analyser l'historique")
     ap.add_argument("--other", help="autre run (fichier) à comparer pour trouver des passages copiés")
     ap.add_argument("--no-audio", action="store_true")
@@ -128,8 +130,18 @@ def main(argv=None):
             vt, val = a.timer_cp[0].split("=", 1)
             cp = (parse_time(vt), parse_time(val))
         versions = ("yellow",) if a.version == "y" else ("red", "blue")
+        nicks = {}
+        for item in a.surnom:
+            if "=" in item:
+                n, spn = item.split("=", 1)
+                from .core.screen_analysis import match_species
+                key = spn.strip().upper() if spn.strip().upper() in g.data()["species"] else match_species(spn)
+                if key:
+                    nicks[n.strip()] = key
+                else:
+                    print(f"Espèce inconnue dans --surnom {item}")
         out = analyze_full(path, versions, regions, cp, claimed, not a.no_audio, not a.no_screen,
-                           not a.no_reuse, _progress("analyse"))
+                           not a.no_reuse, _progress("analyse"), nicks)
         print("Zones :", json.dumps(out["regions"]), "| confiance du cadrage :", out.get("framing_confidence"))
         ss = out.get("screen_status") or {}
         if ss:

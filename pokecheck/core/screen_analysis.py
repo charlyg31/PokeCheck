@@ -69,8 +69,10 @@ class ScreenReport:
 
 
 def analyze_events(events: list, versions=("red", "blue"), video_duration: float = 0.0, samples=None,
-                   path: str = None, rect=None) -> ScreenReport:
+                   path: str = None, rect=None, nicknames: dict = None) -> ScreenReport:
+    from .nicknames import track_samples, norm
     rep = ScreenReport()
+    nicks = track_samples(samples, nicknames)
     F = rep.findings
     wild = all_wild_levels(versions)
     nick_species = {}
@@ -119,6 +121,7 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
                                  ", ".join(f"{g.STAT_FR[k]} {v}" for k, v in d["stats"].items())))
             if key:
                 nick_species[d["name"]] = key
+                nicks.set(d["name"], key, e.t)
                 obs_by_nick.setdefault(d["name"], []).append((e.t, d["level"], d["stats"]))
         elif e.kind == "igt":
             rep.timeline.append((e.t, f"IGT affiché : {int(d['value'] // 3600)}:{int(d['value'] % 3600 // 60):02d}"))
@@ -132,7 +135,8 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
 
     # DV par Pokémon suivi
     for nick, obs in obs_by_nick.items():
-        sp = nick_species.get(nick) or match_species(nick)
+        last_t = max(o[0] for o in obs)
+        sp = nicks.at(nick, last_t) or nick_species.get(nick) or match_species(nick)
         if not sp:
             F.append(Finding("écran", "auto_dv_unknown", 0, f"Stats de « {nick} » lues mais espèce inconnue",
                              "Ouvre le résumé de ce Pokémon une fois dans la run (ou renseigne-le dans le "
@@ -145,7 +149,8 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
             se = g.statexp_from_kos(before)
             # marge : partages d'expérience et K.O. hors champ ne sont pas visibles à l'écran
             margin = max(64, int(max(se) * 0.15))
-            observations.append(g.StatObservation(lvl, stats, se, margin, f"niveau {lvl} à {fmt_time(t)}"))
+            observations.append(g.StatObservation(lvl, stats, se, margin, f"niveau {lvl} à {fmt_time(t)}",
+                                                  nicks.at(nick, t) or sp))
         res = g.solve_dvs(sp, observations)
         rep.dv[nick] = (sp, res, observations)
         for f in g.dv_findings(sp, res, observations):
@@ -156,10 +161,11 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
             F.append(f)
         # capturé à l'état sauvage ? (rencontre de la même espèce lue plus tôt dans la run)
         first_t = min(o[0] for o in obs)
+        sp0 = nicks.at(nick, first_t) or sp
         wild_lv = [e.data.get("level") for e in events if e.kind == "wild" and e.t < first_t
-                   and match_species(e.data["name"]) == sp]
+                   and match_species(e.data["name"]) == sp0]
         if wild_lv and res.possible:
-            f, keep = g.wild_dv_finding(sp, res, versions, wild_lv[-1], f" (« {nick} »)")
+            f, keep = g.wild_dv_finding(sp0, res, versions, wild_lv[-1], f" (« {nick} »)")
             if f is not None:
                 F.append(f)
 
@@ -168,9 +174,11 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
         from .battle_check import parse_battles, check_hits
         stats_obs = {}
         for nick, obs in obs_by_nick.items():
-            sp = nick_species.get(nick) or match_species(nick)
-            if sp:
-                stats_obs[nick] = [(t, lvl, st, sp) for t, lvl, st in sorted(obs, key=lambda o: o[0])]
+            rows = [(t, lvl, st, nicks.at(nick, t) or nick_species.get(nick) or match_species(nick))
+                    for t, lvl, st in sorted(obs, key=lambda o: o[0])]
+            rows = [r for r in rows if r[3]]
+            if rows:
+                stats_obs[nick] = rows
         hits = parse_battles(samples)
         for h in hits:
             who = (f"{g.sp_name(h.enemy_species)} adverse" if h.attacker == "enemy" and h.enemy_species
@@ -185,10 +193,20 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
         F.extend(check_hits(hits, stats_obs))
         rep.timeline.sort(key=lambda x: x[0])
         from .rng_track import track
-        species_of_nick = {n: (nick_species.get(n) or match_species(n)) for n in
-                           set(nick_species) | {h.player_nick for h in hits}}
-        species_of_nick = {k: v for k, v in species_of_nick.items() if v}
-        rep.rng = track(hits, species_of_nick, stats_obs, rep.dv)
+        rep.rng = track(hits, nicks, stats_obs, rep.dv)
+        named = {n: tl for n, tl in nicks.timeline.items() if not match_species(n)}
+        for n, tl in sorted(named.items()):
+            rep.timeline.append((max(0.0, tl[0][0]), f"Surnom « {n} » = " +
+                                 " → ".join(g.sp_name(sp) for _, sp in tl)))
+        unknown = sorted({norm(h.player_nick) for h in hits if h.attacker == "player"
+                          and norm(h.player_nick) and not nicks.at(h.player_nick, h.t)})
+        if unknown:
+            F.append(Finding("écran", "nick_unknown", 0, "Espèce inconnue pour " +
+                             ", ".join(f"« {n} »" for n in unknown),
+                             "Ces surnoms n'ont pas pu être reliés à une espèce (capture ou évolution hors champ), "
+                             "leurs coups critiques ne sont pas comptés. Indique-la avec l'option --surnom, "
+                             "par exemple --surnom A=NIDORAN_M."))
+        rep.timeline.sort(key=lambda x: x[0])
         F.extend(rep.rng.findings)
         if path and rect:
             from .dsum_video import analyze_dsum

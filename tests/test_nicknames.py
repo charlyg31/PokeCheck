@@ -1,0 +1,64 @@
+"""Pokémon renommés : l'espèce est retrouvée (capture, évolution, échange) et ses critiques sont comptés."""
+import os
+import sys
+from types import SimpleNamespace
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from pokecheck.core import gen1 as g
+from pokecheck.core.nicknames import track_samples
+from pokecheck.core.screen_analysis import analyze_events
+
+
+def S(t, l1, l2="", hud=None):
+    return SimpleNamespace(t=t, l1=l1, l2=l2, hud=hud, p_hp=None, e_bar=None, e_lv=None, p_lv=None)
+
+
+def run(fr=False):
+    T = (lambda en, f: f) if fr else (lambda en, f: en)
+    seq = [
+        S(1, T("Wild NIDORAN♂", "Un NIDORAN♂"), T("appeared!", "sauvage apparaît!")),
+        S(3, T("All right!", "Et hop!"), T("NIDORAN♂ was", "NIDORAN♂ est")),
+        S(5, T("Do you want to", "Voulez-vous"), T("give a nickname", "donner un surnom")),
+        S(6, T("give a nickname", "donner un surnom"), T("to NIDORAN♂?", "à NIDORAN♂?")),
+        S(30, T("Wild PIDGEY", "Un ROUCOOL"), T("appeared!", "sauvage apparaît!")),
+        S(31, T("Go! A!", "En avant!"), T("", "A!"), hud="A"),
+    ]
+    t = 32
+    for k in range(12):                       # 12 attaques, 3 critiques
+        seq.append(S(t, "A", T("used TACKLE!", "lance CHARGE!"), hud="A"))
+        if k % 4 == 0:
+            seq.append(S(t + 1, T("Critical hit!", "Coup critique!"), "", hud="A"))
+        seq.append(S(t + 2, T("Enemy PIDGEY", "ROUCOOL ennemi"), T("used GUST!", "lance TORNADE!"), hud="A"))
+        t += 4
+    seq += [S(200, T("What? A is", "Hein? A"), T("evolving!", "évolue!")),
+            S(203, T("A evolved", "A évolue"), T("into NIDORINO!", "en NIDORINO!")),
+            S(210, T("Go! A!", "En avant!"), T("", "A!"), hud="A"),
+            S(211, "A", T("used HORN ATTACK!", "lance KOUD'KORNE!"), hud="A"),
+            S(212, T("Critical hit!", "Coup critique!"), "", hud="A"),
+            # échange en jeu : surnom fixe, pas de proposition de surnom
+            S(300, T("Go! TERRY!", "En avant!"), T("", "BIBICHE!"), hud=T("TERRY", "BIBICHE")),
+            S(301, T("TERRY", "BIBICHE"), T("used SCRATCH!", "lance GRIFFE!"), hud=T("TERRY", "BIBICHE")),
+            # surnom sans aucune source : signalé comme inconnu
+            S(400, T("Go! ZZ!", "En avant!"), T("", "ZZ!"), hud="ZZ"),
+            S(401, "ZZ", T("used TACKLE!", "lance CHARGE!"), hud="ZZ")]
+    tr = track_samples(seq)
+    assert tr.at("A", 100) == "NIDORAN_M", tr.timeline
+    assert tr.at("A", 250) == "NIDORINO", tr.timeline
+    assert tr.at("A?", 100) == "NIDORAN_M"          # caractère mal lu
+    assert tr.at(T("TERRY", "BIBICHE"), 301) == "NIDORINA"
+    rep = analyze_events([], ("red", "blue"), 500, seq)
+    pc = [c for c in rep.rng.crits if c.side == "player"]
+    assert len(pc) == 14, len(pc)
+    p_nido = g.crit_chance(g.sp("NIDORAN_M")["base"][3], False)
+    p_rino = g.crit_chance(g.sp("NIDORINO")["base"][3], False)
+    assert abs(pc[0].p - p_nido) < 1e-9 and abs(pc[12].p - p_rino) < 1e-9
+    assert sum(c.crit for c in pc) == 4
+    unk = [f for f in rep.findings if f.kind == "nick_unknown"]
+    assert unk and "ZZ" in unk[0].title, [f.title for f in rep.findings]
+    print("FR" if fr else "EN", "ok :", len(pc), "coups du joueur comptés,", sum(c.crit for c in pc), "critiques ;",
+          {n: [s for _, s in tl] for n, tl in tr.timeline.items()})
+
+
+run()
+run(fr=True)

@@ -136,9 +136,9 @@ def parse_battles(samples: list) -> list:
             finish()
             st["enemy"] = match_species((l2[4:] if l2.startswith("out ") else l2).rstrip("!"))
             reset_enemy()
-        elif l1.startswith("Go!") or l1.startswith("En avant"):
+        elif re.match(r"^(Go!|Do it!|Get'm!)\s", l1) or l1 in ("En avant!", "Attaque,", "A toi,", "À toi,"):
             finish()
-            st["nick"] = (l1[3:] if l1.startswith("Go!") else l2).strip().rstrip("!")
+            st["nick"] = (l1.split("!", 1)[1] if "!" in l1 and not l1.startswith("En avant") else l2).strip().rstrip("!")
             st["p_stages"] = {"atk": 0, "def": 0, "spc": 0}
         elif l2.startswith("used ") or l2.startswith("lance "):
             finish()

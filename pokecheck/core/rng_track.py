@@ -70,7 +70,11 @@ def track(hits: list, species_of_nick: dict, stats_obs: dict = None, dv_results:
         if not mv or mv["power"] <= 1:
             continue
         player_turn = h.attacker == "player"
-        att_sp = species_of_nick.get(h.player_nick) if player_turn else h.enemy_species
+        if player_turn:
+            att_sp = species_of_nick(h.player_nick, h.t) if callable(species_of_nick) \
+                else species_of_nick.get(h.player_nick)
+        else:
+            att_sp = h.enemy_species
         name = mv["name"]
         who = (h.player_nick or "joueur") if player_turn else (g.sp_name(h.enemy_species) + " adverse"
                                                                  if h.enemy_species else "adversaire")

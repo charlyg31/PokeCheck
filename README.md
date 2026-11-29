@@ -51,6 +51,12 @@ La lecture fonctionne aussi sur les vidéos difficiles :
 - vidéo floue ou très compressée : lecture sur la médiane de 3 images consécutives et polices floutées ;
 - palettes colorées (Super Game Boy, GBC, émulateur).
 
+### Pokémon renommés
+En combat, l'écran n'affiche que le surnom (« A », « NIDO »…). L'espèce est retrouvée avec les textes du jeu :
+la proposition de surnom après une capture ou un cadeau, les évolutions (« A evolved into NIDORINO! »), et les
+surnoms fixes des échanges en jeu. Les critiques et les stats sont ensuite calculés avec la bonne espèce, avant et
+après chaque évolution. Si la capture n'est pas dans la vidéo, indique l'espèce : `--surnom A=NIDORAN_M`.
+
 ## Mode ligne de commande (serveur sans écran)
 
 ```

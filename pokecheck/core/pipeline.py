@@ -17,7 +17,7 @@ from .video import VideoAnalyzer, auto_detect_regions
 
 def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions] = None, timer_cp=None,
                  claimed: float = 0.0, audio: bool = True, screen: bool = True, reuse: bool = True,
-                 progress=None) -> dict:
+                 progress=None, nicknames: Optional[dict] = None) -> dict:
     """Retourne un dictionnaire JSON-sérialisable avec tout le résultat."""
     progress = progress or (lambda p, m: None)
     t0 = time.time()
@@ -89,7 +89,7 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
     if screen and regions.game and screen_ok:
         smp = []
         ev = gbscreen.scan_video(path, regions.game, progress=lambda p, m: progress(0.6 + 0.25 * p, m), samples=smp)
-        rep = analyze_events(ev, versions, res.duration, smp, path, regions.game)
+        rep = analyze_events(ev, versions, res.duration, smp, path, regions.game, nicknames)
         findings += rep.findings
         out["timeline"] = [[t, txt] for t, txt in rep.timeline]
         if rep.rng is not None and rep.rng.crits:
