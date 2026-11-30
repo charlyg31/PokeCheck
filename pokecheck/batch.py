@@ -25,6 +25,7 @@ from . import __version__
 from .core.history import analyze_runner, is_gen1
 from .core.models import fmt_time
 from .core.src_api import SrcClient, player_name
+from .core.download import BOT_HELP, YouTubeBlocked
 
 
 _TAG = ""          # préfixe des lignes de journal d'une instance (« [2] »)
@@ -133,6 +134,11 @@ def analyze_one(run: dict, out_dir: str, history_cache: dict, max_height: int = 
             result["analysis"]["findings"].insert(0, {
                 "source": "vidéo", "kind": "low_res", "severity": 0, "severity_label": "Info",
                 "title": f"Vidéo analysée en {h}p seulement", "detail": LOW_RES_HELP, "time_s": None, "end_s": None})
+    except YouTubeBlocked as e:
+        # pas la faute de la vidéo : YouTube bloque le serveur ; la run sera refaite au prochain lancement
+        result["status"] = "bloqué"
+        result["error"] = f"{e}"
+        result["help"] = BOT_HELP
     except Exception as e:
         result["status"] = "erreur"
         result["error"] = f"{e}"
@@ -160,6 +166,14 @@ def analyze_one(run: dict, out_dir: str, history_cache: dict, max_height: int = 
 
 def save_result(res_dir: str, result: dict):
     rid = result["run"]["id"]
+    if result.get("status") == "bloqué":
+        # un blocage YouTube n'efface jamais une analyse déjà faite
+        try:
+            prev = json.load(open(os.path.join(res_dir, f"{rid}.json"), encoding="utf-8"))
+            if prev.get("status") == "ok":
+                return
+        except Exception:
+            pass
     tmp = os.path.join(res_dir, f"{rid}.json.tmp.{os.getpid()}")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False)
@@ -209,15 +223,21 @@ def run_parallel(jobs: list, instances: int):
                              initargs=(threads, counter, lock))
     try:
         futs = [ex.submit(_worker_run, j) for j in jobs]
+        blocked = 0
         for fu in as_completed(futs):
             done += 1
             try:
                 rid, status, dt = fu.result()
                 msg = f"{rid} {status} en {fmt_time(dt)}"
             except Exception as e:
-                msg = f"instance arrêtée : {e}"
+                status, msg = "erreur", f"instance arrêtée : {e}"
             el = time.time() - t0
             log(f"[{done}/{len(jobs)}] {msg} — reste environ {fmt_time(el / done * (len(jobs) - done))}")
+            blocked = blocked + 1 if status == "bloqué" else 0
+            if blocked >= 3:
+                log("YouTube bloque les téléchargements : arrêt pour ne pas aggraver le blocage. " + BOT_HELP)
+                ex.shutdown(wait=True, cancel_futures=True)
+                return
     except KeyboardInterrupt:
         log("Arrêt demandé : les analyses en cours sont abandonnées (relance avec --nouvelles pour reprendre).")
         ex.shutdown(wait=False, cancel_futures=True)
@@ -242,6 +262,8 @@ def main(argv=None):
     ap.add_argument("--zones", help="fichier JSON { \"id de la run\": [x, y, largeur, hauteur] } pour les runs dont "
                                     "l'écran n'est pas trouvé (approximatif suffit, recalé automatiquement)")
     ap.add_argument("--hauteur", type=int, default=1080, help="résolution de téléchargement (défaut 1080)")
+    ap.add_argument("--cookies", help="cookies YouTube : fichier cookies.txt exporté d'un navigateur connecté, ou nom "
+                                      "du navigateur sur cette machine (firefox, chrome) ; contourne « not a bot »")
     ap.add_argument("--hacks", action="store_true", help="inclure les ROM hacks (Red ++…) : leurs données de jeu "
                                                        "diffèrent, la lecture des règles du jeu y est peu fiable")
     ap.add_argument("--site", action="store_true", help="génère le site à la fin")
@@ -250,6 +272,8 @@ def main(argv=None):
                          "et un cœur de processeur par instance, plus l'espace disque des vidéos téléchargées")
     a = ap.parse_args(argv)
 
+    if a.cookies:
+        os.environ["POKECHECK_COOKIES"] = os.path.abspath(a.cookies) if os.path.isfile(a.cookies) else a.cookies
     res_dir = os.path.join(a.dossier, "resultats")
     os.makedirs(res_dir, exist_ok=True)
     client = SrcClient()
@@ -292,6 +316,15 @@ def main(argv=None):
             except Exception:
                 pass
         todo.append(r)
+    # runs bloquées par YouTube la dernière fois : toujours refaites (ce n'était pas la vidéo)
+    for r in runs:
+        path = os.path.join(res_dir, f"{r['id']}.json")
+        if r not in todo and os.path.exists(path):
+            try:
+                if json.load(open(path, encoding="utf-8")).get("status") == "bloqué":
+                    todo.append(r)
+            except Exception:
+                pass
     if a.limite:
         todo = todo[:a.limite]
     log(f"{len(runs)} run(s) avec vidéo, {len(todo)} à analyser ({'tout recalculer' if a.tout else 'nouvelles'}).")
@@ -304,11 +337,16 @@ def main(argv=None):
                  f"{r['board']} — #{r.get('rank', '?')} {', '.join(r['players'])} {fmt_time(r['time'])}")
                 for r in todo]
         run_parallel(jobs, n_inst)
+    blocked_seq = 0
     for k, r in enumerate(todo if n_inst == 1 else [], 1):
         log(f"[{k}/{len(todo)}] {r['board']} — #{r.get('rank', '?')} {', '.join(r['players'])} "
             f"{fmt_time(r['time'])}")
         result = analyze_one(r, a.dossier, history_cache, a.hauteur)
         save_result(res_dir, result)
+        blocked_seq = blocked_seq + 1 if result["status"] == "bloqué" else 0
+        if blocked_seq >= 3:
+            log("YouTube bloque les téléchargements : arrêt pour ne pas aggraver le blocage. " + BOT_HELP)
+            break
         el = time.time() - t0
         log(f"  {result['status']} — moyenne {fmt_time(el / k)} par run, reste environ {fmt_time(el / k * (len(todo) - k))}")
     if a.site:

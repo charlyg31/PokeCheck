@@ -103,3 +103,36 @@ ps = sorted({(round(c.p, 4)) for c in rep.rng.crits if c.side == "player"})
 exp = sorted({round(g.crit_chance(g.sp(s)["base"][3], False), 4) for s in ("RATTATA", "SPEAROW", "DIGLETT")})
 assert ps == exp, (ps, exp)
 print("3 « J » ok :", tr.timeline)
+
+
+# --- deux « A » au même niveau (le starter et une capture) : seul le sprite de dos les distingue ------
+def S3(t, l1, l2="", hud=None, p_lv=None, e_lv=None, sp=None):
+    return SimpleNamespace(t=t, l1=l1, l2=l2, hud=hud, p_hp=None, e_bar=None, e_lv=e_lv, p_lv=p_lv, p_species=sp)
+
+
+def fight3(t, lv, sp, n=3):
+    out = [S3(t, "Wild PIDGEY", "appeared!", e_lv=4), S3(t + 1, "Go! A!", "", hud="A")]
+    for k in range(n):
+        tt = t + 2 + 3 * k
+        out += [S3(tt, "A", "used TACKLE!", hud="A", p_lv=lv, sp=sp),
+                S3(tt + 0.2, "A", "used TACKLE!", hud="A", p_lv=lv, sp=sp),
+                S3(tt + 2, "Enemy PIDGEY", "used GUST!", hud="A", p_lv=lv, sp=sp)]
+    return out
+
+
+seq3 = ([S3(1, "Do you want to", "give a nickname"), S3(2, "give a nickname", "to SQUIRTLE?")] +
+        fight3(10, 6, "SQUIRTLE") +
+        [S3(50, "Wild NIDORAN♂", "appeared!", e_lv=6), S3(53, "All right!", "NIDORAN♂ was", e_lv=6),
+         S3(55, "Do you want to", "give a nickname", e_lv=6), S3(56, "give a nickname", "to NIDORAN♂?", e_lv=6)] +
+        fight3(80, 6, "NIDORAN_M") +
+        [S3(100, "A evolved", "into NIDORINO!", hud="A")] +
+        fight3(110, 16, "NIDORINO") + fight3(150, 8, "SQUIRTLE") + fight3(190, 16, "NIDORINO"))
+tr3 = track_samples(seq3)
+want3 = {15: "SQUIRTLE", 85: "NIDORAN_M", 115: "NIDORINO", 155: "SQUIRTLE", 195: "NIDORINO"}
+got3 = {t: tr3.at("A", t) for t in want3}
+assert got3 == want3, (got3, tr3.timeline)
+# sans sprite, le même scénario se trompe : c'est bien le sprite qui tranche
+for s in seq3:
+    s.p_species = None
+assert {t: track_samples(seq3).at("A", t) for t in want3} != want3
+print("2 « A » au même niveau, séparés par le sprite ok :", tr3.timeline)

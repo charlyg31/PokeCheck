@@ -228,7 +228,7 @@ def limit_flood(findings: list, duration: float) -> list:
             for f in lst:
                 f.severity = 0
             out.extend(lst[:10])
-            out.append(Finding("vidéo", "flood", 1, f"Indice « {lst[0].title} » beaucoup trop fréquent",
+            out.append(Finding("vidéo", "flood", 0, f"Indice « {lst[0].title} » beaucoup trop fréquent",
                                f"{len(lst)} occurrences ({len(lst) / hours:.0f} par heure). Une "
                                "vraie run truquée n'en a que quelques-unes : c'est presque sûrement une zone mal "
                                "réglée ou une vidéo très compressée. Ces indices ont été mis en « Info » ; corrige "
@@ -447,9 +447,11 @@ class VideoAnalyzer:
         if live:
             for s_, e in frozen:
                 dur = (e - s_) / fps
-                F.append(Finding("vidéo", "freeze", 2 if dur >= 2 else 1, "Image totalement figée",
+                F.append(Finding("vidéo", "freeze", 1, "Image totalement figée",
                                  f"L'image entière, timer et webcam compris, ne bouge plus pendant {dur:.1f} s "
-                                 "alors que le timer devrait tourner. Un gel peut masquer un raccord.",
+                                 "alors que le timer devrait tourner. Sur une diffusion, c'est presque toujours le "
+                                 "stream qui a perdu des images ; un gel peut aussi masquer un raccord : regarde si "
+                                 "le jeu reprend exactement là où il s'était arrêté.",
                                  float(t[s_]), float(t[min(e, n - 1)])))
                 ev.append((float(t[s_]), "freeze", dur))
         elif frozen:
@@ -578,9 +580,10 @@ class VideoAnalyzer:
                     sharp_alone += 1
                 continue
             sev = 3 if (len(strong) >= 2 or "overlay" in sig) else 2
-            if sig <= {"freeze", "game", "sharp"}:
-                # image figée puis changement d'écran : c'est aussi ce que donne chaque transition (combat,
-                # menu, porte) quand la source perd des images ou que le jeu reste sur un écran fixe
+            if sig <= {"freeze", "game", "sharp", "audio"}:
+                # image figée, son coupé puis changement d'écran : c'est aussi ce que donne chaque porte, chaque
+                # entrée en combat et chaque reset (logo GAME BOY), ou un stream qui perd des images. Sans
+                # saut de webcam, d'overlay ou d'images manquantes, ce n'est qu'un indice faible.
                 sev = 1
             res.findings.append(Finding(
                 "vidéo", "splice", sev, "Coupure probable (plusieurs indices au même instant)",

@@ -18,6 +18,9 @@ UNIT = [
     ("test_dv_cases", "DV : surnoms partagés, vitamines, vraie impossibilité"),
     ("test_damage_cases", "dégâts : barre non relue, stats périmées, vraie anomalie"),
     ("test_hpbar", "barres de PV : taille, flou, compression, palettes"),
+    ("test_sprites", "espèce du Pokémon du joueur reconnue à son sprite de dos"),
+    ("test_run_window", "fenêtre de la run (essais avant, resets, suite de la diffusion)"),
+    ("test_blocked", "blocage YouTube (« not a bot »)"),
 ]
 VIDEO = [
     ("test_dsum", "suivi du DSum (simulateur, long)"),
@@ -28,6 +31,7 @@ VIDEO = [
     ("run_legit", "run propre difficile (aucune fausse alerte)"),
     ("test_hard", "écran coupé, petit écran flou"),
     ("test_reuse_routine", "copies contre routines répétées"),
+    ("test_reuse_replay", "séquence rejouée par le jeu contre vidéo recollée"),
     ("test_batch", "batch speedrun.com (simulé)"),
     ("test_parallel", "plusieurs instances"),
     ("test_zones", "zone de jeu donnée à la main (zones.json)"),

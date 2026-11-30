@@ -21,6 +21,7 @@ import cv2
 import numpy as np
 
 from .models import Finding, fix_frame, fmt_time
+from .sprites import back_sprite_species
 
 DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 
@@ -607,6 +608,7 @@ class Sample:
     e_bar: Optional[int]
     luma: float = 0.0
     p_bar: Optional[int] = None
+    p_species: Optional[str] = None       # espèce reconnue au sprite de dos (None si incertain)
 
 
 def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lambda: False, samples=None) -> list:
@@ -644,9 +646,14 @@ def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lamb
                     php = read_number(sc, 10, 11, 13)
                     pmax = read_number(sc, 10, 15, 17)
                     e_bar, p_bar = read_hp_bars(frames3, rect)
+                    p_lv = read_number(sc, 8, 15, 16)
+                    p_sp = None
+                    if p_lv is not None and p_bar is not None:
+                        r = back_sprite_species(gbi)
+                        p_sp = r[0] if r else None
                     samples.append(Sample(t, l1, l2, sc.text(7, 10, 20), php, pmax,
-                                          read_number(sc, 8, 15, 16), read_number(sc, 1, 5, 6),
-                                          e_bar, float(gbi.mean()), p_bar))
+                                          p_lv, read_number(sc, 1, 5, 6),
+                                          e_bar, float(gbi.mean()), p_bar, p_sp))
                 found = {}
                 te = text_event(sc)
                 if te:

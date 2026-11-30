@@ -97,6 +97,7 @@ def main(argv=None):
                     help="partie fixe et bien contrastée de l'overlay (répétable)")
     ap.add_argument("--version", choices=["rb", "y"], default="rb", help="rb = Rouge/Bleu, y = Jaune")
     ap.add_argument("--claimed", help="temps annoncé, ex. 1:43:40")
+    ap.add_argument("--cookies", help="cookies YouTube (fichier cookies.txt ou nom du navigateur) contre « not a bot »")
     ap.add_argument("--surnom", action="append", default=[],
                     help="espèce d'un Pokémon renommé si elle n'est pas trouvée seule, ex. --surnom A=NIDORAN_M")
     ap.add_argument("--runner", help="pseudo speedrun.com pour analyser l'historique")
@@ -114,7 +115,12 @@ def main(argv=None):
         from .core.download import download_video
         temp = tempfile.mkdtemp(prefix="pokecheck_")
         print("Téléchargement de la vidéo…")
-        path = download_video(a.source, temp, _progress("téléchargement"))
+        from .core.download import YouTubeBlocked, BOT_HELP
+        try:
+            path = download_video(a.source, temp, _progress("téléchargement"), cookies=a.cookies)
+        except YouTubeBlocked as e:
+            print(f"\n{e}\n{BOT_HELP}")
+            return 3
         from .core.download import video_height, LOW_RES_HELP
         hgt = video_height(path)
         print(f"  vidéo obtenue en {hgt}p")

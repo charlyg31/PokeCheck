@@ -69,11 +69,45 @@ class ScreenReport:
     quality: dict = field(default_factory=dict)        # fiabilité de la lecture (reliability.reading_quality)
 
 
+def _sprite_lookup(samples):
+    """Fonction (surnom, t, avant, après) -> espèce vue sur le sprite de dos du Pokémon « surnom » juste avant t
+    (au moins deux échantillons d'accord), ou None."""
+    import bisect
+    from .nicknames import norm
+    pts = [(s.t, norm(s.hud), s.p_species) for s in samples or []
+           if getattr(s, "p_species", None) and getattr(s, "hud", None)]
+    ts = [p[0] for p in pts]
+
+    def look(nick, t, before=30.0, after=1.0):
+        nick = norm(nick or "")
+        if not nick or not pts:
+            return None
+        hi = bisect.bisect_right(ts, t + after)
+        lo = bisect.bisect_left(ts, t - before)
+        votes = {}
+        for k in range(hi - 1, lo - 1, -1):
+            if pts[k][1] != nick:
+                continue
+            sp = pts[k][2]
+            votes[sp] = votes.get(sp, 0) + 1
+            if votes[sp] >= 2:
+                return sp        # le plus récent confirmé
+        return None
+
+    return look
+
+
 def analyze_events(events: list, versions=("red", "blue"), video_duration: float = 0.0, samples=None,
                    path: str = None, rect=None, nicknames: dict = None) -> ScreenReport:
     from .nicknames import track_samples, norm
+    from .sprites import family
     rep = ScreenReport()
     nicks = track_samples(samples, nicknames)
+    seen_sprite = _sprite_lookup(samples)
+
+    def species_at(nick, t):
+        """Espèce du Pokémon « nick » sur le terrain à t : son sprite de dos d'abord, le suivi des surnoms sinon."""
+        return seen_sprite(nick, t, 20, 1) or nicks.at(nick, t)
     F = rep.findings
     wild = all_wild_levels(versions)
     nick_species = {}
@@ -104,7 +138,8 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
             sp = match_species(d["name"])
             rep.timeline.append((e.t, f"K.O. : {d['name']}" + (f" (par {d['hud']})" if d.get("hud") else "")))
             if sp:
-                kos_by_nick.setdefault(d.get("hud") or last_hud or "?", []).append((e.t, sp))
+                who = d.get("hud") or last_hud or "?"
+                kos_by_nick.setdefault(who, []).append((e.t, sp, family(seen_sprite(who, e.t, 30, 1))))
         elif e.kind == "level":
             rep.timeline.append((e.t, f"{d['name']} monte au niveau {d['num']}"))
             pending_level = {"name": d["name"], "level": d["num"], "t": e.t}
@@ -116,7 +151,7 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
             rep.timeline.append((e.t, "Stats au level up : " + ", ".join(f"{g.STAT_FR[k]} {v}" for k, v in st.items())))
             if pending_level and e.t - pending_level["t"] < 8:
                 obs_by_nick.setdefault(pending_level["name"], []).append(
-                    (e.t, pending_level["level"], st))
+                    (e.t, pending_level["level"], st, seen_sprite(pending_level["name"], e.t, 40, 1)))
         elif e.kind == "status":
             key = next((k for k, v in g.data()["species"].items() if v["dex"] == d["dex"]), None)
             rep.timeline.append((e.t, f"Résumé : {d['name']} (n° {d['dex']:03d}) niv. {d['level']} — " +
@@ -125,7 +160,7 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
                 nick_species[d["name"]] = key
                 nick_species_at[(d["name"], e.t)] = key
                 nicks.set(d["name"], key, e.t, d["level"])
-                obs_by_nick.setdefault(d["name"], []).append((e.t, d["level"], d["stats"]))
+                obs_by_nick.setdefault(d["name"], []).append((e.t, d["level"], d["stats"], key))
         elif e.kind == "igt":
             rep.timeline.append((e.t, f"IGT affiché : {int(d['value'] // 3600)}:{int(d['value'] % 3600 // 60):02d}"))
             rep.igt_points.append(Checkpoint(e.t, "igt", d["value"]))
@@ -148,52 +183,83 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
             return False      # même niveau, stats différentes : un autre Pokémon
         return True
 
-    individuals = {}           # clé affichée -> (surnom, observations)
+    individuals = {}           # clé affichée -> (surnom, observations, sûr)
     shared = set()
+    by_sprite = {}             # surnom -> espèces distinguées par leur sprite
     for nick, obs in obs_by_nick.items():
-        groups = []
+        # d'abord par famille d'évolution (espèce vue sur le sprite ou au résumé), puis par niveau et stats
+        fams = {}
         for o in sorted(obs, key=lambda o: o[0]):
-            for gr in reversed(groups):
-                if compatible(gr[-1], o):
-                    gr.append(o)
-                    break
-            else:
-                groups.append([o])
-        if len(groups) > 1:
-            shared.add(nick)
-        for k, gr in enumerate(groups):
-            individuals[nick if k == 0 else f"{nick} ({k + 1})"] = (nick, gr)
-    if shared:
-        F.append(Finding("écran", "nick_shared", 0, "Plusieurs Pokémon avec le même surnom",
-                         "Surnom(s) " + ", ".join(f"« {n} »" for n in sorted(shared)) + " porté(s) par plusieurs "
-                         "Pokémon (niveau qui baisse ou stats différentes au même niveau) : ils sont vérifiés "
-                         "séparément, sans compter les K.O., qu'on ne peut pas attribuer au bon Pokémon."))
+            fam = family(o[3] or seen_sprite(nick, o[0], 120, 1) or nicks.at(nick, o[0]))
+            fams.setdefault(fam, []).append(o)
+        if len([f for f in fams if f]) > 1:
+            by_sprite[nick] = sorted(f for f in fams if f)
+        n = 0
+        for fam, fobs in fams.items():
+            groups = []
+            for o in fobs:
+                for gr in reversed(groups):
+                    if compatible(gr[-1], o):
+                        gr.append(o)
+                        break
+                else:
+                    groups.append([o])
+            sure = len(groups) == 1 and (fam is not None or len(fams) == 1)
+            for gr in groups:
+                n += 1
+                individuals[nick if n == 1 else f"{nick} ({n})"] = (nick, gr, sure, fam)
+            if not sure:
+                shared.add(nick)
+    if shared or by_sprite:
+        parts = []
+        if by_sprite:
+            parts.append("Surnom(s) " + ", ".join(f"« {n} » ({', '.join(g.sp_name(f) for f in fams)})"
+                                                 for n, fams in sorted(by_sprite.items())) +
+                         " porté(s) par des Pokémon d'espèces différentes, reconnues à leur sprite de dos : "
+                         "chacun est vérifié avec sa propre espèce.")
+        if shared:
+            parts.append("Surnom(s) " + ", ".join(f"« {n} »" for n in sorted(shared)) + " porté(s) par plusieurs "
+                         "Pokémon impossibles à distinguer (niveau qui baisse ou stats différentes au même niveau) : "
+                         "ils sont vérifiés séparément, sans compter les K.O., qu'on ne peut pas attribuer au bon "
+                         "Pokémon.")
+        F.append(Finding("écran", "nick_shared", 0, "Plusieurs Pokémon avec le même surnom", " ".join(parts)))
 
     # DV par Pokémon suivi
-    for key, (nick, obs) in individuals.items():
+    for key, (nick, obs, sure, fam) in individuals.items():
         last_t = max(o[0] for o in obs)
-        sp = (nicks.at(nick, last_t) if nick not in shared else None) or nick_species.get(nick) or match_species(nick)
-        if nick in shared:
-            sp = next((nick_species_at.get((nick, o[0])) for o in obs if nick_species_at.get((nick, o[0]))), sp)
+
+        def sp_of(o):
+            if o[3]:
+                return o[3]
+            sp_ = species_at(nick, o[0]) if sure else None
+            return sp_ if sp_ and family(sp_) == fam else (None if fam else sp_)
+
+        sp = next((sp_of(o) for o in sorted(obs, key=lambda o: -o[0]) if sp_of(o)), None) or \
+            (nick_species.get(nick) if sure and not by_sprite.get(nick) else None) or match_species(nick)
         if not sp:
             F.append(Finding("écran", "auto_dv_unknown", 0, f"Stats de « {key} » lues mais espèce inconnue",
                              "Ouvre le résumé de ce Pokémon une fois dans la run (ou renseigne-le avec --surnom) "
                              "pour que ses stats soient vérifiées."))
             continue
-        kos = [] if nick in shared else sorted(kos_by_nick.get(nick, []))
+        if not sure:
+            kos = []
+        else:
+            kos = sorted((t_, s_) for t_, s_, f_ in kos_by_nick.get(nick, [])
+                         if f_ == fam or (f_ is None and not by_sprite.get(nick)))
 
         def build(open_high):
             observations = []
-            for t, lvl, stats in sorted(obs, key=lambda o: o[0]):
+            for o in sorted(obs, key=lambda o: o[0]):
+                t, lvl, stats = o[0], o[1], o[2]
                 before = [(s_, 1) for tk, s_ in kos if tk <= t]
                 se = g.statexp_from_kos(before)
                 # marge : partages d'expérience et K.O. hors champ ne sont pas visibles à l'écran
                 margin = max(64, int(max(se) * 0.15))
-                if nick in shared:
+                if not sure:
                     se, margin = (0, 0, 0, 0, 0), 0
                 observations.append(g.StatObservation(
                     lvl, stats, se, margin, f"niveau {lvl} à {fmt_time(t)}",
-                    (nicks.at(nick, t) if nick not in shared else None) or sp, open_high or nick in shared))
+                    sp_of(o) or sp, open_high or not sure))
             return observations
 
         observations = build(False)
@@ -208,7 +274,8 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
                 res, observations, relaxed = res2, obs2, True
         rep.dv[key] = (sp, res, observations)
         if relaxed:
-            F.append(Finding("écran", "dv_needs_statexp", 1,
+            # presque toutes les runs : K.O. mal lus, vitamines du routage… une information, pas un indice
+            F.append(Finding("écran", "dv_needs_statexp", 0,
                              f"Stats de « {key} » plus hautes que prévu ({g.sp_name(sp)})",
                              "Les stats lues sont possibles, mais demandent plus d'expérience de stats que les K.O. "
                              "vus dans la vidéo : vitamines, K.O. hors champ ou partage d'expérience. À vérifier "
@@ -222,7 +289,7 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
             F.append(f)
         # capturé à l'état sauvage ? (rencontre de la même espèce lue plus tôt dans la run)
         first_t = min(o[0] for o in obs)
-        sp0 = (nicks.at(nick, first_t) if nick not in shared else None) or sp
+        sp0 = sp_of(min(obs, key=lambda o: o[0])) or sp
         wild_lv = [e.data.get("level") for e in events if e.kind == "wild" and e.t < first_t
                    and match_species(e.data["name"]) == sp0]
         if wild_lv and res.possible and not relaxed:
@@ -234,14 +301,18 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
     if samples:
         from .battle_check import parse_battles, check_hits
         stats_obs = {}
-        for nick, obs in obs_by_nick.items():
-            if nick in shared:
-                continue          # plusieurs Pokémon sous ce nom : on ne sait pas lequel encaisse
-            rows = [(t, lvl, st, nicks.at(nick, t) or nick_species.get(nick) or match_species(nick))
-                    for t, lvl, st in sorted(obs, key=lambda o: o[0])]
-            rows = [r for r in rows if r[3]]
+        for key, (nick, obs, sure, fam) in individuals.items():
+            if not sure:
+                continue          # plusieurs Pokémon sous ce nom, indiscernables : on ne sait pas lequel encaisse
+            rows = []
+            for o in sorted(obs, key=lambda o: o[0]):
+                sp_ = o[3] or species_at(nick, o[0]) or nick_species.get(nick) or match_species(nick)
+                if sp_ and (fam is None or family(sp_) == fam):
+                    rows.append((o[0], o[1], o[2], sp_))
             if rows:
-                stats_obs[nick] = rows
+                stats_obs.setdefault(nick, []).extend(rows)
+        for nick in stats_obs:
+            stats_obs[nick].sort(key=lambda r: r[0])
         hits = parse_battles(samples)
         for h in hits:
             who = (f"{g.sp_name(h.enemy_species)} adverse" if h.attacker == "enemy" and h.enemy_species
@@ -256,16 +327,16 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
         # la barre de PV du joueur est-elle lisible sur cette vidéo ? Si oui, chaque PV lu doit la confirmer
         with_hp = [x for x in (samples or []) if x.p_hp is not None]
         bar_ok = sum(1 for x in with_hp if getattr(x, "p_bar", None) is not None) >= 0.3 * max(1, len(with_hp))
-        F.extend(check_hits(hits, stats_obs, nicks, require_verified=bar_ok and len(with_hp) >= 20))
+        F.extend(check_hits(hits, stats_obs, species_at, require_verified=bar_ok and len(with_hp) >= 20))
         rep.timeline.sort(key=lambda x: x[0])
         from .rng_track import track
-        rep.rng = track(hits, nicks, stats_obs, rep.dv)
+        rep.rng = track(hits, species_at, stats_obs, rep.dv)
         named = {n: tl for n, tl in nicks.timeline.items() if not match_species(n)}
         for n, tl in sorted(named.items()):
             rep.timeline.append((max(0.0, tl[0][0]), f"Surnom « {n} » = " +
                                  " → ".join(g.sp_name(sp) for _, sp in tl)))
         unknown = sorted({norm(h.player_nick) for h in hits if h.attacker == "player"
-                          and norm(h.player_nick) and not nicks.at(h.player_nick, h.t)})
+                          and norm(h.player_nick) and not species_at(h.player_nick, h.t)})
         if unknown:
             F.append(Finding("écran", "nick_unknown", 0, "Espèce inconnue pour " +
                              ", ".join(f"« {n} »" for n in unknown),

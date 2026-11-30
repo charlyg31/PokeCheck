@@ -30,6 +30,8 @@ def video_at(video: str, t) -> str:
 def status_of(res) -> str:
     if res is None:
         return "En attente"
+    if res.get("status") == "bloqué":
+        return "Bloqué par YouTube"
     if res.get("status") != "ok":
         err = (res.get("error") or "").lower()
         if any(k in err for k in ("does not exist", "unavailable", "private", "removed", "404")):
@@ -79,6 +81,10 @@ def report_text(res: dict, disclaimer: str) -> str:
         add("")
     add(disclaimer)
     add("")
+    if res.get("status") == "bloqué":
+        add("YouTube a refusé le téléchargement depuis le serveur (« not a bot »). La vidéo n'y est pour rien ; "
+            "elle sera analysée à un prochain lancement.")
+        return "\n".join(L) + "\n"
     if res.get("status") != "ok":
         add("La vidéo n'a pas pu être analysée :")
         add("  " + (res.get("error") or "raison inconnue").strip().splitlines()[-1])

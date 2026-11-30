@@ -25,9 +25,17 @@ def screen(texts, bg=None):
                 s[row*8:(row+1)*8, (col+i)*8:(col+i+1)*8] = 255
     return s
 rng = np.random.default_rng(3)
+def back_sprite(key):
+    """Sprite de dos comme en combat : 28 x 28 premiers pixels agrandis deux fois (ScaleSpriteByTwo)."""
+    import json
+    keys = json.load(open(DATA + "/gen1_back.json"))
+    atlas = cv2.imread(DATA + "/gen1_back.png", 0)
+    r, c = divmod(keys.index(key), 16)
+    return atlas[r*32:r*32+28, c*32:c*32+28].repeat(2, 0).repeat(2, 1)
 def battle_bg():
     b = np.full((144, 160), 255, np.uint8)
-    b[24:56, 96:150] = 120; b[60:100, 10:60] = 90
+    b[24:56, 96:150] = 120
+    b[40:96, 8:64] = back_sprite("NIDORAN_M")
     return b
 dvs = (15, 14, 13, 12)
 se = g.statexp_from_kos([("PIDGEY", 1)])

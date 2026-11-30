@@ -6,7 +6,9 @@ L'écran de combat n'affiche que le surnom et le niveau. L'espèce est retrouvé
     avec le niveau de la capture ;
   - « A evolved / into NIDORINO! »  (évolution) : l'espèce change à partir de ce moment ;
   - les échanges du jeu, dont les surnoms sont fixes (TERRY, MARCEL, BIBICHE…) ;
-  - l'écran de statut (numéro du Pokédex) et les surnoms passés en option (--surnom A=NIDORAN_M).
+  - l'écran de statut (numéro du Pokédex) et les surnoms passés en option (--surnom A=NIDORAN_M) ;
+  - le sprite de dos du Pokémon en combat (sprites.py), qui a le dernier mot : il corrige une capture
+    mal attribuée et sépare deux Pokémon d'espèces différentes qui portent le même surnom.
 
 Plusieurs Pokémon peuvent porter le même surnom. Chacun est suivi à part, et le niveau affiché en combat
 dit lequel est sur le terrain : un Pokémon ne perd jamais de niveau, et ses montées de niveau s'affichent.
@@ -42,10 +44,11 @@ def norm(name: str) -> str:
 class Mon:
     """Un Pokémon du joueur."""
 
-    def __init__(self, nick, sp, t, level=None):
+    def __init__(self, nick, sp, t, level=None, sure=False):
         self.nick = nick
         self.timeline = [(t, sp)] if sp else []
         self.level = level
+        self.sure = sure                   # espèce vue (sprite, résumé, évolution) et pas seulement déduite
 
     def species_at(self, t):
         if not self.timeline:
@@ -71,6 +74,7 @@ class NickTracker:
         self.unresolved = None             # (surnom, t) envoyé, en attente de son niveau
         self.given = {norm(n): sp for n, sp in (given or {}).items()}
         self.wild_level = None             # niveau du dernier Pokémon sauvage (= niveau de capture)
+        self._seen = None                  # (surnom, espèce, nombre d'échantillons d'affilée) du sprite de dos
 
     # ---------------------------------------------------------------- consultation
     @property
@@ -140,9 +144,15 @@ class NickTracker:
         self.mons.append(m)
         return m
 
-    def _pick(self, nick, level, t):
-        """Quel Pokémon nommé « nick », de niveau `level`, vient d'entrer sur le terrain."""
+    def _pick(self, nick, level, t, sp=None):
+        """Quel Pokémon nommé « nick », de niveau `level` (et d'espèce `sp` d'après son sprite), vient d'entrer
+        sur le terrain."""
+        from .sprites import same_mon_possible
         mine = [m for m in self.mons if m.nick == nick]
+        if sp and mine:
+            ok = [m for m in mine if same_mon_possible(m.species_at(t), sp) or not m.sure]
+            exact = [m for m in ok if m.species_at(t) == sp]
+            mine = exact or ok
         if not mine:
             return self._new_mon(nick, level, t)
         if level is None:
@@ -162,10 +172,10 @@ class NickTracker:
             return m
         return self._new_mon(nick, level, t)   # tous d'un niveau plus haut : un autre Pokémon
 
-    def _resolve(self, level):
+    def _resolve(self, level, sp=None):
         nick, ts = self.unresolved
         self.unresolved = None
-        m = self._pick(nick, level, ts)
+        m = self._pick(nick, level, ts, sp)
         if m.level is None:
             m.level = level
         self.active = m
@@ -188,22 +198,87 @@ class NickTracker:
         if level is not None:
             mine = [m for m in mine if m.level == level] or mine
         if not mine:
-            self.mons.append(Mon(nick, sp, t, level))
+            self.mons.append(Mon(nick, sp, t, level, sure=True))
             return
         mine[-1].set_species(sp, t)
+        mine[-1].sure = True
 
-    def feed(self, t, l1, l2, hud=None, p_lv=None, e_lv=None):
+    def _sprite(self, nick, sp, t, level):
+        """Le sprite de dos montre `sp` pour le Pokémon « nick » sur le terrain."""
+        from .sprites import same_mon_possible
+        m = self.active
+        if m is None or m.nick != nick:
+            m = self._pick(nick, level, t)
+            self.active = m
+            self.sends.append((t, m))
+        cur = m.species_at(t)
+        if cur == sp:
+            m.sure = True
+            return
+        if cur and same_mon_possible(cur, sp):
+            m.set_species(sp, t)             # évolution pas vue à l'écran
+            m.sure = True
+            return
+        if not m.sure:
+            # espèce seulement déduite (capture attribuée au mauvais surnom) : le sprite la corrige
+            if cur:
+                self.pending.insert(0, (cur, None))
+            t0 = next((ts for ts, x in self.sends if x is m), t)
+            m.timeline = [(min(t0, t), sp)]
+            m.sure = True
+            for k, (psp, _plv) in enumerate(self.pending):
+                if psp == sp:
+                    del self.pending[k]
+                    break
+            return
+        # un autre Pokémon qui porte le même surnom
+        other = [x for x in self.mons if x is not m and x.nick == nick and same_mon_possible(x.species_at(t), sp)
+                 and (level is None or x.level is None or x.level <= level)]
+        if other:
+            o = max(other, key=lambda x: (x.species_at(t) == sp, x.level or 0))
+            if o.species_at(t) != sp:
+                o.set_species(sp, t)
+            o.sure = True
+        else:
+            o = Mon(nick, sp, t, level, sure=True)
+            self.mons.append(o)
+            for k, (psp, _plv) in enumerate(self.pending):
+                if psp == sp:
+                    del self.pending[k]
+                    break
+        if level is not None and (o.level is None or o.level < level):
+            o.level = level
+        if self.sends and self.sends[-1][1] is m:
+            self.sends[-1] = (self.sends[-1][0], o)
+        else:
+            self.sends.append((t, o))
+        self.active = o
+
+    def see(self, t, hud, p_lv, p_sp):
+        """Sprite de dos lu : il compte à partir de deux échantillons d'affilée qui disent la même chose."""
+        nk = norm(hud) if hud else ""
+        if p_sp and nk and "?" not in nk:
+            key = (nk, p_sp)
+            n = self._seen[2] + 1 if self._seen and self._seen[:2] == key else 1
+            self._seen = key + (n,)
+            if n == 2 and not self.unresolved:
+                self._sprite(nk, p_sp, t, p_lv)
+        elif p_lv is None:
+            self._seen = None
+
+    def feed(self, t, l1, l2, hud=None, p_lv=None, e_lv=None, p_sp=None):
         from .screen_analysis import match_species
         l1, l2 = (l1 or "").strip(), (l2 or "").strip()
         # niveau du Pokémon envoyé, visible dans la barre de combat
         if self.unresolved:
             if p_lv and hud and norm(hud) == self.unresolved[0]:
-                self._resolve(p_lv)
+                self._resolve(p_lv, p_sp)
             elif t - self.unresolved[1] > RESOLVE_WAIT:
                 self._resolve(None)
         elif self.active is not None and p_lv and hud and norm(hud) == self.active.nick:
             if self.active.level is None or p_lv > self.active.level:
                 self.active.level = p_lv
+        self.see(t, hud, p_lv, p_sp)
         if e_lv:
             self.wild_level = e_lv
         # combat sauvage : on repart du niveau de l'adversaire (= niveau de capture)
@@ -230,6 +305,7 @@ class NickTracker:
                     mine = [x for x in self.mons if x.nick == nick]
                     mon = mine[-1] if mine else self._new_mon(nick, None, t)
                 mon.set_species(sp, t)
+                mon.sure = True
             return
         # envoi au combat
         m = _SEND.match(l1)
@@ -273,11 +349,12 @@ def track_samples(samples, given=None) -> NickTracker:
     tr = NickTracker(given)
     prev = None
     for s in samples or []:
-        hud, p_lv = getattr(s, "hud", None), getattr(s, "p_lv", None)
+        hud, p_lv, p_sp = getattr(s, "hud", None), getattr(s, "p_lv", None), getattr(s, "p_species", None)
         key = (s.l1, s.l2, hud, p_lv)
         if key == prev:
+            tr.see(s.t, hud, p_lv, p_sp)
             continue
         prev = key
-        tr.feed(s.t, s.l1, s.l2, hud, p_lv, getattr(s, "e_lv", None))
+        tr.feed(s.t, s.l1, s.l2, hud, p_lv, getattr(s, "e_lv", None), p_sp)
     tr.finish()
     return tr

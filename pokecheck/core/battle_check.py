@@ -279,12 +279,15 @@ def parse_battles(samples: list) -> list:
     return hits
 
 
-def _player_stats(nick, t, observations):
-    best = None
-    for (tt, lvl, stats, sp) in observations.get(nick, []):
-        if tt <= t + 1:
-            best = (lvl, stats, sp)
-    return best
+def _player_stats(nick, t, observations, sp_now=None):
+    """Dernières stats lues du Pokémon « nick » avant t (de l'espèce sp_now si on la connaît). Si plusieurs
+    espèces portent ce surnom et qu'on ne sait pas laquelle est sur le terrain : rien."""
+    rows = [r for r in observations.get(nick, []) if r[0] <= t + 1]
+    if sp_now:
+        rows = [r for r in rows if r[3] == sp_now]
+    elif len({r[3] for r in observations.get(nick, [])}) > 1:
+        return None
+    return (rows[-1][1], rows[-1][2], rows[-1][3]) if rows else None
 
 
 def _adj(st, key, delta):
@@ -305,7 +308,8 @@ def check_hits(hits: list, observations: dict, species_at=None, require_verified
         if not mv or mv["power"] <= 1 or mv["effect"] in SKIP_EFFECTS or h.missed or not h.enemy_species \
                 or not h.enemy_level:
             continue
-        ps = _player_stats(h.player_nick, h.t, observations)
+        now = species_at(h.player_nick, h.t) if species_at is not None else None
+        ps = _player_stats(h.player_nick, h.t, observations, now)
         if not ps:
             continue
         p_lvl, p_stats, p_sp = ps
@@ -313,10 +317,8 @@ def check_hits(hits: list, observations: dict, species_at=None, require_verified
             continue
         if h.player_level and h.player_level != p_lvl:
             continue        # niveau pris depuis le dernier relevé : stats inconnues
-        if species_at is not None:
-            now = species_at(h.player_nick, h.t)
-            if now and now != p_sp:
-                continue    # évolution depuis le dernier relevé : stats recalculées par le jeu
+        if now and now != p_sp:
+            continue        # évolution depuis le dernier relevé : stats recalculées par le jeu
         lvl = h.player_level or p_lvl
 
         def enemy_hit_ok(relaxed):

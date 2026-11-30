@@ -1,0 +1,214 @@
+{
+"ABRA": [
+"KADABRA"
+],
+"BELLSPROUT": [
+"WEEPINBELL"
+],
+"BULBASAUR": [
+"IVYSAUR"
+],
+"CATERPIE": [
+"METAPOD"
+],
+"CHARMANDER": [
+"CHARMELEON"
+],
+"CHARMELEON": [
+"CHARIZARD"
+],
+"CLEFAIRY": [
+"CLEFABLE"
+],
+"CUBONE": [
+"MAROWAK"
+],
+"DIGLETT": [
+"DUGTRIO"
+],
+"DODUO": [
+"DODRIO"
+],
+"DRAGONAIR": [
+"DRAGONITE"
+],
+"DRATINI": [
+"DRAGONAIR"
+],
+"DROWZEE": [
+"HYPNO"
+],
+"EEVEE": [
+"FLAREON",
+"JOLTEON",
+"VAPOREON"
+],
+"EKANS": [
+"ARBOK"
+],
+"EXEGGCUTE": [
+"EXEGGUTOR"
+],
+"GASTLY": [
+"HAUNTER"
+],
+"GEODUDE": [
+"GRAVELER"
+],
+"GLOOM": [
+"VILEPLUME"
+],
+"GOLDEEN": [
+"SEAKING"
+],
+"GRAVELER": [
+"GOLEM"
+],
+"GRIMER": [
+"MUK"
+],
+"GROWLITHE": [
+"ARCANINE"
+],
+"HAUNTER": [
+"GENGAR"
+],
+"HORSEA": [
+"SEADRA"
+],
+"IVYSAUR": [
+"VENUSAUR"
+],
+"JIGGLYPUFF": [
+"WIGGLYTUFF"
+],
+"KABUTO": [
+"KABUTOPS"
+],
+"KADABRA": [
+"ALAKAZAM"
+],
+"KAKUNA": [
+"BEEDRILL"
+],
+"KOFFING": [
+"WEEZING"
+],
+"KRABBY": [
+"KINGLER"
+],
+"MACHOKE": [
+"MACHAMP"
+],
+"MACHOP": [
+"MACHOKE"
+],
+"MAGIKARP": [
+"GYARADOS"
+],
+"MAGNEMITE": [
+"MAGNETON"
+],
+"MANKEY": [
+"PRIMEAPE"
+],
+"MEOWTH": [
+"PERSIAN"
+],
+"METAPOD": [
+"BUTTERFREE"
+],
+"NIDORAN_F": [
+"NIDORINA"
+],
+"NIDORAN_M": [
+"NIDORINO"
+],
+"NIDORINA": [
+"NIDOQUEEN"
+],
+"NIDORINO": [
+"NIDOKING"
+],
+"ODDISH": [
+"GLOOM"
+],
+"OMANYTE": [
+"OMASTAR"
+],
+"PARAS": [
+"PARASECT"
+],
+"PIDGEOTTO": [
+"PIDGEOT"
+],
+"PIDGEY": [
+"PIDGEOTTO"
+],
+"PIKACHU": [
+"RAICHU"
+],
+"POLIWAG": [
+"POLIWHIRL"
+],
+"POLIWHIRL": [
+"POLIWRATH"
+],
+"PONYTA": [
+"RAPIDASH"
+],
+"PSYDUCK": [
+"GOLDUCK"
+],
+"RATTATA": [
+"RATICATE"
+],
+"RHYHORN": [
+"RHYDON"
+],
+"SANDSHREW": [
+"SANDSLASH"
+],
+"SEEL": [
+"DEWGONG"
+],
+"SHELLDER": [
+"CLOYSTER"
+],
+"SLOWPOKE": [
+"SLOWBRO"
+],
+"SPEAROW": [
+"FEAROW"
+],
+"SQUIRTLE": [
+"WARTORTLE"
+],
+"STARYU": [
+"STARMIE"
+],
+"TENTACOOL": [
+"TENTACRUEL"
+],
+"VENONAT": [
+"VENOMOTH"
+],
+"VOLTORB": [
+"ELECTRODE"
+],
+"VULPIX": [
+"NINETALES"
+],
+"WARTORTLE": [
+"BLASTOISE"
+],
+"WEEDLE": [
+"KAKUNA"
+],
+"WEEPINBELL": [
+"VICTREEBEL"
+],
+"ZUBAT": [
+"GOLBAT"
+]
+}

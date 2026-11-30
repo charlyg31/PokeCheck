@@ -496,6 +496,8 @@ def build_site(folder: str = "pokecheck_resultats", top: int = 100):
                 a = (res or {}).get("analysis") or {}
                 if res is None:
                     status, bar = '<span class="chip wait">En attente</span>', ""
+                elif res.get("status") == "bloqué":
+                    status, bar = '<span class="chip wait" title="YouTube a refusé le téléchargement depuis le serveur">Bloqué par YouTube</span>', ""
                 elif res.get("status") != "ok":
                     err = (res.get("error") or "").lower()
                     gone = any(k in err for k in ("does not exist", "unavailable", "private", "removed", "404"))

@@ -193,8 +193,51 @@ def content_differs(path_a, rect_a, path_b, rect_b, seg, pairs: int = 10) -> flo
     return diff / tot if tot else 0.0
 
 
+def _around_at(cap, t, rect, size0, width=192):
+    """Image entière en gris réduite, avec la zone de jeu masquée (None si le jeu occupe presque tout)."""
+    cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+    ok, f = cap.read()
+    f = fix_frame(f, size0) if ok else None
+    if f is None:
+        return None
+    H, W = f.shape[:2]
+    k = width / W
+    g = cv2.resize(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), (width, max(8, int(H * k))), interpolation=cv2.INTER_AREA)
+    mask = np.ones(g.shape, bool)
+    x, y, w, h = rect
+    mask[max(0, int(y * k) - 3):int((y + h) * k) + 3, max(0, int(x * k) - 3):int((x + w) * k) + 3] = False
+    if mask.mean() < 0.15:
+        return None
+    return g.astype(np.int16), mask
+
+
+def surroundings_differ(path, rect, seg, pairs: int = 6):
+    """Part des instants où le reste de l'image (timer, webcam, layout) diffère entre les deux passages, alors
+    que le jeu est identique. Une vidéo recollée telle quelle donne 0 ; une séquence du jeu rejouée à
+    l'identique (démarrage après un reset, cinématique) donne 1, car le timer et la webcam ont changé.
+    None si on ne peut pas le savoir (vidéo sans rien autour du jeu)."""
+    a0, a1, b0, b1 = seg[:4]
+    cap = cv2.VideoCapture(path)
+    size0 = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+    diff = tot = 0
+    for u in np.linspace(0.1, 0.9, pairs):
+        x = _around_at(cap, a0 + u * (a1 - a0), rect, size0)
+        y = _around_at(cap, b0 + u * (b1 - b0), rect, size0)
+        if x is None or y is None or x[0].shape != y[0].shape:
+            continue
+        d = np.abs(x[0] - y[0])
+        d[~x[1]] = 0
+        hh, ww = (d.shape[0] // 8) * 8, (d.shape[1] // 8) * 8
+        blocks = d[:hh, :ww].reshape(hh // 8, 8, ww // 8, 8).mean(axis=(1, 3))
+        tot += 1
+        diff += int((blocks > 20).sum()) >= 2
+    cap.release()
+    return diff / tot if tot else None
+
+
 def classify_reuse(segs: list, path_a=None, rect_a=None, path_b=None, rect_b=None, same=False) -> list:
-    """Ajoute à chaque segment un genre : « copy » (vraie copie possible) ou « routine » (boucle répétée)."""
+    """Ajoute à chaque segment un genre : « copy » (vraie copie possible), « routine » (boucle répétée) ou
+    « replay » (même séquence du jeu, mais timer et webcam différents : rejouée, pas recollée)."""
     out = []
     for f in segs:
         kind = "copy"
@@ -217,6 +260,13 @@ def classify_reuse(segs: list, path_a=None, rect_a=None, path_b=None, rect_b=Non
                     kind = "routine"
             except Exception:
                 pass
+        if kind == "copy" and same and path_a and rect_a:
+            try:
+                r = surroundings_differ(path_a, rect_a, f)
+                if r is not None and r >= 0.6:
+                    kind = "replay"
+            except Exception:
+                pass
         out.append(tuple(f[:5]) + (kind,))
     return out
 
@@ -237,6 +287,18 @@ def reuse_findings(segs: list, other_name: str, same: bool) -> list:
         sev = 3 if dur >= 30 else 2
         where = (f"plus loin dans la même vidéo ({fmt_time(b0)} → {fmt_time(b1)})" if same
                  else f"dans « {other_name} » ({fmt_time(b0)} → {fmt_time(b1)})")
+        if len(f) > 5 and f[5] == "outside":
+            F.append(Finding("vidéo", "reuse_outside", 0, "Séquence identique à un passage hors de la run",
+                             f"{dur:.0f} s de jeu identiques image par image {where}, dont l'un est hors de la "
+                             "run (essai avant, rediffusion après) : sans effet sur le résultat.", a0, a1))
+            continue
+        if len(f) > 5 and f[5] == "replay":
+            F.append(Finding("vidéo", "reuse_replay", 1, "Séquence fixe du jeu rejouée à l'identique",
+                             f"{dur:.0f} s de jeu identiques image par image {where}, mais le timer et la webcam "
+                             "ne sont pas les mêmes aux deux endroits : le jeu a rejoué la même séquence (démarrage "
+                             "après un reset, même manip, cinématique), la vidéo n'a pas été recollée telle quelle. "
+                             "Seul cas à vérifier : un jeu collé seul dans le layout.", a0, a1))
+            continue
         F.append(Finding("vidéo", "reuse", sev, "Séquence de jeu identique à une autre",
                          f"{dur:.0f} s de jeu ({mov:.0f} s en mouvement) identiques image par image {where}. "
                          "Deux vraies tentatives n'ont pas le même RNG ni le même timing : vérifie les "

@@ -42,6 +42,19 @@ Chaque ligne du journal commence par le numéro de l'instance ; une run qui plan
 Si l'écran du jeu n'a pas pu être lu (cadrage incertain, écran trop petit, jeu différent), la run est marquée
 « Analyse partielle » avec la raison, au lieu de « Rien à signaler ».
 
+#### YouTube : « Sign in to confirm you're not a bot »
+Après beaucoup de téléchargements depuis la même adresse IP, YouTube peut bloquer le serveur. Les runs concernées
+sont marquées « Bloqué par YouTube » (pas « Erreur »), le batch s'arrête après 3 blocages d'affilée au lieu de
+tout marquer, et elles sont refaites automatiquement au lancement suivant. Pour débloquer, donne les cookies d'un
+compte YouTube connecté :
+1. dans le navigateur, connecte-toi à YouTube puis exporte les cookies au format Netscape (extension
+   « Get cookies.txt LOCALLY ») dans `cookies.txt` ;
+2. copie le fichier sur le serveur et relance avec `--cookies cookies.txt` :
+```
+./lancer.sh --batch --nouvelles --instances 2 --cookies cookies.txt --site
+```
+Un compte secondaire suffit. Moins d'instances en parallèle (2 au lieu de 4) limite aussi les blocages.
+
 Le site (`pokecheck_resultats/site/index.html`) est statique : il se met sur n'importe quel hébergement
 (GitHub Pages, serveur web…). Aux couleurs de la Game Boy : un onglet par catégorie, le classement trié par
 temps comme le top 100 de speedrun.com (médailles, recherche, mini-frise de chaque run), et un clic sur une run
@@ -89,7 +102,14 @@ En combat, l'écran n'affiche que le surnom (« A », « NIDO »…). L'espèce 
 la proposition de surnom après une capture ou un cadeau, les évolutions (« A evolved into NIDORINO! »), et les
 surnoms fixes des échanges en jeu. Les critiques et les stats sont ensuite calculés avec la bonne espèce, avant et
 après chaque évolution. Plusieurs Pokémon peuvent porter le même surnom : le niveau affiché en combat dit
-lequel est sur le terrain, et chacun garde sa propre espèce. Si la capture n'est pas dans la vidéo, indique l'espèce : `--surnom A=NIDORAN_M`.
+lequel est sur le terrain, et chacun garde sa propre espèce.
+
+Surtout, l'espèce du Pokémon du joueur est **reconnue à son sprite de dos** en combat (les 151 sprites de
+pret/pokered, agrandis deux fois et coupés comme le fait le jeu, `ScaleSpriteByTwo`) : un Carapuce « A » et un
+Nidoran♂ « A » ne sont plus confondus, même au même niveau, et une capture attribuée au mauvais surnom est
+corrigée. Chaque relevé de stats, chaque coup et chaque K.O. est rattaché à l'espèce vue à l'écran à ce
+moment-là. Sur 604 sprites de test (4 palettes, écran de 2,25 à 4 fois, flou, compression forte) : 100 %
+reconnus, aucune erreur, et rien n'est reconnu hors combat. Si l'espèce reste inconnue : `--surnom A=NIDORAN_M`.
 
 ## Mode ligne de commande (serveur sans écran)
 
@@ -118,10 +138,10 @@ Conseils de réglage :
 | **Coupures (splices)** | Plusieurs signaux qui cassent au même instant : saut de webcam, saut du timer, coupure audio, images manquantes, changement d'encodage |
 | **Overlay** | Décalage sub-pixel des parties fixes du layout (la preuve qui a démasqué le faux record de Pokémon Rouge de Jadiwi) |
 | **Images manquantes** | Trous dans l'horodatage de la vidéo |
-| **Gels** | Image entièrement figée qui peut masquer un raccord |
+| **Gels** | Image entièrement figée qui peut masquer un raccord (indice faible : sur une diffusion, c'est presque toujours le stream qui perd des images) |
 | **Netteté** | Portion ré-encodée (qualité différente des zones fixes) |
 | **Audio** | Micro-coupures numériques, sauts de volume, durée audio ≠ vidéo |
-| **Passages copiés** | Séquences de jeu identiques image par image dans la même vidéo ou avec une autre run (deux vraies tentatives n'ont jamais le même RNG) |
+| **Passages copiés** | Séquences de jeu identiques image par image dans la même vidéo ou avec une autre run (deux vraies tentatives n'ont jamais le même RNG). Si le timer et la webcam diffèrent aux deux endroits, c'est le jeu qui a rejoué la même séquence (démarrage après un reset, même manip) : simple indice |
 | **Points de contrôle** | Timer LiveSplit et IGT relevés à la main, comparés à la durée réelle de la vidéo |
 | **Lecture automatique du timer** | À partir d'un seul point de contrôle, l'outil apprend la police du timer dans la vidéo, lit le timer sur toute la run et repère chaque saut par rapport à la vidéo |
 
@@ -144,6 +164,14 @@ Les barres de PV sont lues avec leur forme exacte (pret/pokered `DrawHPBar`, tui
 suréchantillonnée 8 fois, au sous-pixel près. Sur 800 barres de test (écran de 1,3 à 5 fois la taille d'origine,
 flou, compression forte, palettes Game Boy, DMG, Super Game Boy et couleurs, cadrage décalé d'un demi-pixel),
 100 % sont lues, toutes à 1 pixel près, et aucune barre n'est inventée sur un écran qui n'en a pas.
+
+### ⏱️ Début et fin de la run
+Une vidéo contient souvent des essais avant la run (resets pour une manip), ou la suite de la diffusion après.
+Chaque nouvelle partie commence par le discours du Prof. Chen (« Hello there! Welcome to the world of
+POKéMON! », « Bien le bonjour! »…) : chaque discours lu est un départ de partie, et la run est celle qui dure le
+temps annoncé sur speedrun.com. L'écran n'est vérifié que pendant la run (pas de « A », « A (2) », « A (3) »
+venus des essais), et ce que l'analyse vidéo trouve avant ou après (gels, coupures, passages identiques) est
+seulement indiqué, sans compter.
 
 ### 🛡️ Fiabilité
 Rien de ce qui vient de l'écran n'est pris pour argent comptant :
@@ -254,7 +282,9 @@ Les zones et les points de contrôle sont enregistrés à côté de la vidéo (`
 ## Données
 
 Les polices viennent de pret/pokered (`gen1_font.png`) et einstein95/pokered-fr (`gen1_font_fr.png`). `pokecheck/data/gen1.json` est généré par
-`python tools/extract_pokered.py chemin/pokered chemin/pokeyellow chemin/pokered-fr`.
+`python tools/extract_pokered.py chemin/pokered chemin/pokeyellow chemin/pokered-fr`. Les sprites de dos
+(`gen1_back.png`, identiques dans Jaune) et les évolutions (`gen1_evos.json`) viennent de pret/pokered :
+`python tools/extract_sprites.py chemin/pokered` et `python tools/extract_evos.py chemin/pokered`.
 
 ## Tests
 

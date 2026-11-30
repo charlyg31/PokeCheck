@@ -31,7 +31,7 @@ ev = [ScreenEvent(10, "wild", {"name": "MEWTWO", "level": 70}),
       status(50, "MEWTWO", "MEWTWO", 71, (9, 3, 14, 15), (0, 0, 10, 25600 + 800, 0))]
 rep = analyze_events(ev, ("red", "blue"), 100)
 kinds = [(f.severity, f.kind) for f in rep.findings]
-assert (1, "dv_needs_statexp") in kinds and not any(s >= 2 for s, _ in kinds), kinds
+assert (0, "dv_needs_statexp") in kinds and not any(s >= 1 for s, k in kinds if k != "screen_quality"), kinds
 print("vitamines ok :", kinds)
 
 # 3) vraiment impossible (stat au-delà du maximum) : toujours signalé
@@ -42,3 +42,37 @@ rep = analyze_events(ev, ("red", "blue"), 100)
 assert any(f.kind == "dv_impossible" and f.severity == 3 for f in rep.findings), \
     [(f.kind, f.severity) for f in rep.findings]
 print("impossible ok")
+
+
+# 4) « A » niveau 13 après un autre « A » devenu Nidoking : son sprite de dos montre un Nidoran♂ — cas réel
+#    (run y4l3vqdz) qui donnait « stats impossibles »
+from types import SimpleNamespace
+
+
+def smp(t, l1="", l2="", hud=None, p_lv=None, sp=None):
+    return SimpleNamespace(t=t, l1=l1, l2=l2, hud=hud, p_hp=None, p_max=None, e_bar=None, e_lv=None, p_lv=p_lv,
+                           p_species=sp, p_bar=None, luma=100.0)
+
+
+st = g.calc_stats("NIDORAN_M", 13, (11, 6, 9, 13), (40, 40, 40, 40, 40))
+box = {k: v for k, v in st.items() if k != "hp"}
+ev = [ScreenEvent(100, "level", {"name": "A", "num": 13, "hud": "A"}),
+      ScreenEvent(101, "levelup_box", {"stats": box})]
+
+
+def samples(with_sprite):
+    out = [smp(10, "Go! A!", hud="A"), smp(11, hud="A", p_lv=30),
+           smp(12, "A evolved", "into NIDOKING!", hud="A", p_lv=30),
+           smp(80, "Go! A!", hud="A")]
+    out += [smp(81 + k, "A", "used LEER!", hud="A", p_lv=12, sp="NIDORAN_M" if with_sprite else None)
+            for k in range(10)]
+    return out
+
+
+rep = analyze_events(ev, ("red", "blue"), 400, samples(True))
+assert rep.dv["A"][0] == "NIDORAN_M", {k: v[0] for k, v in rep.dv.items()}
+bad = [f for f in rep.findings if f.severity >= 2]
+assert not bad, [(f.kind, f.title) for f in bad]
+rep0 = analyze_events(ev, ("red", "blue"), 400, samples(False))
+assert "A" not in rep0.dv                   # sans sprite : espèce inconnue
+print("espèce par le sprite ok :", rep.dv["A"][0])

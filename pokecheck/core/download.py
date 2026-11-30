@@ -2,7 +2,24 @@
 import os
 
 
-def download_video(url: str, folder: str, progress=None, max_height: int = 1080):
+class YouTubeBlocked(RuntimeError):
+    """YouTube refuse le téléchargement (« Sign in to confirm you're not a bot ») : l'adresse du serveur est prise
+    pour un robot. Rien à voir avec la vidéo : à réessayer plus tard, ou avec des cookies de navigateur."""
+
+
+BOT_HELP = ("YouTube bloque les téléchargements depuis ce serveur (« Sign in to confirm you're not a bot »). Solutions : "
+            "1) exporter les cookies YouTube d'un navigateur connecté à un compte (extension « Get cookies.txt "
+            "LOCALLY »), copier le fichier sur le serveur et lancer avec --cookies cookies.txt ; 2) attendre quelques "
+            "heures et relancer avec --nouvelles (les runs bloquées sont refaites automatiquement) ; 3) moins "
+            "d'instances en même temps.")
+
+
+def _clean_err(e) -> str:
+    import re
+    return re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "").strip()
+
+
+def download_video(url: str, folder: str, progress=None, max_height: int = 1080, cookies: str = None):
     if os.path.isfile(url):                # fichier local : copié comme un téléchargement (supprimé après)
         import shutil
         dst = os.path.join(folder, os.path.basename(url))
@@ -23,10 +40,24 @@ def download_video(url: str, folder: str, progress=None, max_height: int = 1080)
             # H.264 d'abord : OpenCV ne sait pas toujours décoder l'AV1 (fréquent en 1080p sur YouTube)
             "format": (f"bv*[height<={max_height}][vcodec^=avc1]+ba/bv*[height<={max_height}][vcodec!^=av01]+ba/"
                        f"bv*[height<={max_height}]+ba/b[height<={max_height}]/b"), "merge_output_format": "mp4",
-            "ffmpeg_location": ffmpeg_exe(), "progress_hooks": [hook], "quiet": True, "noprogress": True}
-    with yt_dlp.YoutubeDL(opts) as y:
-        info = y.extract_info(url, download=True)
-        path = y.prepare_filename(info)
+            "ffmpeg_location": ffmpeg_exe(), "progress_hooks": [hook], "quiet": True, "noprogress": True,
+            "no_color": True, "sleep_interval_requests": 1}
+    cookies = cookies or os.environ.get("POKECHECK_COOKIES")
+    if cookies:
+        if os.path.isfile(cookies):
+            opts["cookiefile"] = cookies                       # fichier cookies.txt (format Netscape)
+        else:
+            opts["cookiesfrombrowser"] = (cookies,)            # « firefox », « chrome »… sur la même machine
+    try:
+        with yt_dlp.YoutubeDL(opts) as y:
+            info = y.extract_info(url, download=True)
+            path = y.prepare_filename(info)
+    except Exception as e:
+        msg = _clean_err(e)
+        low = msg.lower()
+        if "not a bot" in low or "sign in to confirm" in low or "http error 429" in low:
+            raise YouTubeBlocked(msg.splitlines()[0][:200]) from None
+        raise RuntimeError(msg.splitlines()[0][:300]) from None
     base = os.path.splitext(path)[0]
     for ext in (".mp4", ".mkv", ".webm", os.path.splitext(path)[1]):
         if os.path.exists(base + ext):

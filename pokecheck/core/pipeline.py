@@ -103,9 +103,18 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
             findings.append(Finding("écran", "screen_small", 0, "Écran de jeu petit dans la vidéo",
                                     f"x{scale:.1f} pixel vidéo par pixel Game Boy : une partie du texte peut ne pas "
                                     "être lue."))
+    win = None
     if screen and regions.game and screen_ok:
         smp = []
         ev = gbscreen.scan_video(path, regions.game, progress=lambda p, m: progress(0.6 + 0.25 * p, m), samples=smp)
+        # essais avant la run, resets, suite de la diffusion : seule la run est vérifiée à l'écran
+        from .run_window import find_run_window, window_finding
+        win = find_run_window(smp, res.duration, claimed)
+        if win:
+            smp = [x for x in smp if win.contains(x.t)]
+            ev = [e for e in ev if win.contains(e.t)]
+            findings.append(window_finding(win, res.duration))
+            out["run_window"] = {"start": win.start, "end": win.end, "new_games": win.new_games}
         rep = analyze_events(ev, versions, res.duration, smp, path, regions.game, nicknames)
         findings += rep.findings
         out["timeline"] = [[t, txt] for t, txt in rep.timeline]
@@ -128,7 +137,13 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
         segs = find_reuse(fa, fa, same=True)
         progress(0.99, "Vérification des passages identiques…")
         segs = classify_reuse(segs, path, regions.game, path, regions.game, same=True)
+        if win:
+            segs = [tuple(f[:5]) + ("outside",) if not (win.contains(f[0]) and win.contains(f[2])) else f
+                    for f in segs]
         findings += reuse_findings(segs, "", True)
+    if win:
+        from .run_window import outside_run
+        outside_run(findings, win)
     out["findings"] = [f.to_dict() for f in findings]
     out["score"], out["label"] = suspicion_score(findings)
     try:
