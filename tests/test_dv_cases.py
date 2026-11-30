@@ -76,3 +76,18 @@ assert not bad, [(f.kind, f.title) for f in bad]
 rep0 = analyze_events(ev, ("red", "blue"), 400, samples(False))
 assert "A" not in rep0.dv                   # sans sprite : espèce inconnue
 print("espèce par le sprite ok :", rep.dv["A"][0])
+
+
+# 5) Super Bonbon depuis le menu (pas de sprite à l'écran) : « A » niveau 16 est le Nidoran vu en combat au
+#    niveau 15, pas le Carapuce « A » niveau 10 vu plus récemment — cas réels (y8939owm, zx29j9em, zx3on78z)
+st = g.calc_stats("NIDORAN_M", 16, (12, 8, 10, 9), (300, 300, 300, 300, 300))
+box = {k: v for k, v in st.items() if k != "hp"}
+ev = [ScreenEvent(200, "level", {"name": "A", "num": 16, "hud": "A"}),
+      ScreenEvent(201, "levelup_box", {"stats": box})]
+smp5 = ([smp(150 + k, "A", "used HORN ATTACK!", hud="A", p_lv=15, sp="NIDORAN_M") for k in range(6)] +
+        [smp(175 + k, "A", "used TACKLE!", hud="A", p_lv=10, sp="SQUIRTLE") for k in range(6)] +
+        [smp(200, "A grew", "to level 16!")])
+rep = analyze_events(ev, ("red", "blue"), 400, smp5)
+assert rep.dv["A"][0] == "NIDORAN_M", {k: v[0] for k, v in rep.dv.items()}
+assert not [f for f in rep.findings if f.severity >= 2], [(f.kind, f.title) for f in rep.findings]
+print("Super Bonbon hors combat ok :", rep.dv["A"][0])

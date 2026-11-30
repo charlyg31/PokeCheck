@@ -91,6 +91,13 @@ cadrage utilisé, avec des graduations en pixels. Ajoute la zone dans `zones.jso
 ```
 À peu près suffit (la zone est recalée toute seule) ; au lancement suivant du batch, la run est refaite.
 
+**Pour que le cadrage automatique soit corrigé**, lance un diagnostic sur la run : il rassemble dans
+`diagnostic_<id>.zip` (environ 10 Mo) des images de la vidéo en pleine résolution et le journal détaillé du
+cadrage, sans garder la vidéo :
+```
+python run.py --batch --diagnostic mr5x75gy ydo5qpvz --cookies cookies.txt
+```
+
 La lecture fonctionne aussi sur les vidéos difficiles :
 - écran coupé en haut ou sur un bord par le layout (la partie visible suffit) ;
 - petit écran (moins de 2 pixels vidéo par pixel Game Boy) : recalage au quart de pixel ;
@@ -137,7 +144,7 @@ Conseils de réglage :
 |---|---|
 | **Coupures (splices)** | Plusieurs signaux qui cassent au même instant : saut de webcam, saut du timer, coupure audio, images manquantes, changement d'encodage |
 | **Overlay** | Décalage sub-pixel des parties fixes du layout (la preuve qui a démasqué le faux record de Pokémon Rouge de Jadiwi) |
-| **Images manquantes** | Trous dans l'horodatage de la vidéo |
+| **Images manquantes** | Trous dans l'horodatage de la vidéo (moins de 3 s : indice faible, courant sur une diffusion ; le chrono à l'écran doit avoir avancé d'autant) |
 | **Gels** | Image entièrement figée qui peut masquer un raccord (indice faible : sur une diffusion, c'est presque toujours le stream qui perd des images) |
 | **Netteté** | Portion ré-encodée (qualité différente des zones fixes) |
 | **Audio** | Micro-coupures numériques, sauts de volume, durée audio ≠ vidéo |
@@ -197,7 +204,9 @@ autre vidéo ou qu'on ferme PokeCheck.
 
 Pour l'IGT : le jeu compte 60 images par seconde alors que la Game Boy tourne à 59,7275 img/s,
 donc l'IGT avance ~0,46 % moins vite que le temps réel. S'il avance **plus** vite que la vidéo,
-du temps de jeu a été retiré.
+du temps de jeu a été retiré. Le même IGT relu plusieurs minutes plus tard veut dire que la même sauvegarde a
+été rechargée (reset puis CONTINUER) : simple information. Les indices vidéo des 15 premières et dernières
+secondes (début ou fin du stream, générique) sont aussi seulement indiqués.
 
 ### 📈 Historique du runner (speedrun.com)
 Progression des PB, gros sauts près du record, montée très rapide dans le top, avance anormale sur

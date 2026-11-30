@@ -7,6 +7,17 @@ class YouTubeBlocked(RuntimeError):
     pour un robot. Rien à voir avec la vidéo : à réessayer plus tard, ou avec des cookies de navigateur."""
 
 
+def is_blocked(res: dict) -> bool:
+    """Résultat d'une run que YouTube a refusé de télécharger, y compris les anciens résultats enregistrés comme
+    « erreur » avant que ce cas soit reconnu."""
+    if not res:
+        return False
+    if res.get("status") == "bloqué":
+        return True
+    e = str(res.get("error") or "").lower()
+    return res.get("status") == "erreur" and ("not a bot" in e or "sign in to confirm" in e or "http error 429" in e)
+
+
 BOT_HELP = ("YouTube bloque les téléchargements depuis ce serveur (« Sign in to confirm you're not a bot »). Solutions : "
             "1) exporter les cookies YouTube d'un navigateur connecté à un compte (extension « Get cookies.txt "
             "LOCALLY »), copier le fichier sur le serveur et lancer avec --cookies cookies.txt ; 2) attendre quelques "

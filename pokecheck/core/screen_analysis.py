@@ -70,15 +70,15 @@ class ScreenReport:
 
 
 def _sprite_lookup(samples):
-    """Fonction (surnom, t, avant, après) -> espèce vue sur le sprite de dos du Pokémon « surnom » juste avant t
-    (au moins deux échantillons d'accord), ou None."""
+    """Fonction (surnom, t, avant, après, niveaux) -> espèce vue sur le sprite de dos du Pokémon « surnom » juste
+    avant t (au moins deux échantillons d'accord, et au niveau affiché parmi `niveaux` si on le donne), ou None."""
     import bisect
     from .nicknames import norm
-    pts = [(s.t, norm(s.hud), s.p_species) for s in samples or []
+    pts = [(s.t, norm(s.hud), s.p_species, getattr(s, "p_lv", None)) for s in samples or []
            if getattr(s, "p_species", None) and getattr(s, "hud", None)]
     ts = [p[0] for p in pts]
 
-    def look(nick, t, before=30.0, after=1.0):
+    def look(nick, t, before=30.0, after=1.0, levels=None):
         nick = norm(nick or "")
         if not nick or not pts:
             return None
@@ -86,7 +86,7 @@ def _sprite_lookup(samples):
         lo = bisect.bisect_left(ts, t - before)
         votes = {}
         for k in range(hi - 1, lo - 1, -1):
-            if pts[k][1] != nick:
+            if pts[k][1] != nick or (levels and pts[k][3] is not None and pts[k][3] not in levels):
                 continue
             sp = pts[k][2]
             votes[sp] = votes.get(sp, 0) + 1
@@ -150,8 +150,11 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
             st = d["stats"]
             rep.timeline.append((e.t, "Stats au level up : " + ", ".join(f"{g.STAT_FR[k]} {v}" for k, v in st.items())))
             if pending_level and e.t - pending_level["t"] < 8:
+                # sprite vu juste avant, au niveau d'avant (combat) ou quelques niveaux plus bas (Super Bonbons
+                # donnés depuis le menu, où le sprite n'est pas affiché)
+                lv_ = pending_level["level"]
                 obs_by_nick.setdefault(pending_level["name"], []).append(
-                    (e.t, pending_level["level"], st, seen_sprite(pending_level["name"], e.t, 40, 1)))
+                    (e.t, lv_, st, seen_sprite(pending_level["name"], e.t, 90, 1, set(range(lv_ - 5, lv_ + 1)))))
         elif e.kind == "status":
             key = next((k for k, v in g.data()["species"].items() if v["dex"] == d["dex"]), None)
             rep.timeline.append((e.t, f"Résumé : {d['name']} (n° {d['dex']:03d}) niv. {d['level']} — " +

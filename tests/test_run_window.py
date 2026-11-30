@@ -47,3 +47,11 @@ assert find_run_window(intro(10) + intro(400), 3000, claimed=7200) is None
 w = find_run_window(intro(10) + intro(400) + intro(500), 8000)
 assert w and abs(w.start - 480) < 1 and w.end == 8000, w
 print("fenêtre de la run ok")
+
+# indices vidéo dans les 15 premières ou dernières secondes : information
+from pokecheck.core.run_window import video_edges
+F = [Finding("vidéo", "splice", 3, "Coupure probable", "", 6559), Finding("vidéo", "splice", 2, "Coupure", "", 3000),
+     Finding("vidéo", "freeze", 1, "Image figée", "", 4), Finding("écran", "dv_impossible", 3, "Stats", "", 6560)]
+assert video_edges(F, 6564) == 2
+assert [f.severity for f in F] == [0, 2, 0, 3] and "fin de la vidéo" in F[0].title
+print("début et fin de la vidéo ok")

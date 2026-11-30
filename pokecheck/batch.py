@@ -25,7 +25,7 @@ from . import __version__
 from .core.history import analyze_runner, is_gen1
 from .core.models import fmt_time
 from .core.src_api import SrcClient, player_name
-from .core.download import BOT_HELP, YouTubeBlocked
+from .core.download import BOT_HELP, YouTubeBlocked, is_blocked
 
 
 _TAG = ""          # préfixe des lignes de journal d'une instance (« [2] »)
@@ -248,7 +248,7 @@ def run_parallel(jobs: list, instances: int):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="pokecheck --batch", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    mode = ap.add_mutually_exclusive_group(required=True)
+    mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--tout", action="store_true", help="recalcule toutes les runs")
     mode.add_argument("--nouvelles", action="store_true", help="n'analyse que les runs sans résultat")
     ap.add_argument("--dossier", default="pokecheck_resultats")
@@ -270,10 +270,28 @@ def main(argv=None):
     ap.add_argument("--instances", "--parallele", type=int, default=1,
                     help="nombre de vidéos analysées en même temps (défaut 1). Compte environ 2 Go de mémoire "
                          "et un cœur de processeur par instance, plus l'espace disque des vidéos téléchargées")
+    ap.add_argument("--diagnostic", nargs="+", metavar="ID",
+                    help="cadrage raté sur ces runs (id speedrun.com ou adresse de la vidéo) : crée "
+                         "diagnostic_<id>.zip avec des images et le journal du cadrage, à envoyer")
     a = ap.parse_args(argv)
+    if not (a.tout or a.nouvelles or a.diagnostic):
+        ap.error("choisis --tout, --nouvelles ou --diagnostic")
 
     if a.cookies:
         os.environ["POKECHECK_COOKIES"] = os.path.abspath(a.cookies) if os.path.isfile(a.cookies) else a.cookies
+    if a.diagnostic:
+        from .diagnostic import diagnose
+        code = 0
+        for key in a.diagnostic:
+            try:
+                diagnose(key, a.dossier, a.hauteur, log)
+            except YouTubeBlocked:
+                log(f"{key} : bloqué par YouTube. {BOT_HELP}")
+                code = 3
+            except Exception as e:
+                log(f"{key} : {e}")
+                code = 1
+        return code
     res_dir = os.path.join(a.dossier, "resultats")
     os.makedirs(res_dir, exist_ok=True)
     client = SrcClient()
@@ -321,7 +339,7 @@ def main(argv=None):
         path = os.path.join(res_dir, f"{r['id']}.json")
         if r not in todo and os.path.exists(path):
             try:
-                if json.load(open(path, encoding="utf-8")).get("status") == "bloqué":
+                if is_blocked(json.load(open(path, encoding="utf-8"))):
                     todo.append(r)
             except Exception:
                 pass

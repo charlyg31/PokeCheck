@@ -8,6 +8,7 @@ import json
 import os
 import zipfile
 
+from .core.download import is_blocked
 from .core.models import fmt_time
 
 LEVEL_TXT = {3: "À regarder de près", 2: "À vérifier", 1: "Remarque", 0: "Info"}
@@ -30,7 +31,7 @@ def video_at(video: str, t) -> str:
 def status_of(res) -> str:
     if res is None:
         return "En attente"
-    if res.get("status") == "bloqué":
+    if is_blocked(res):
         return "Bloqué par YouTube"
     if res.get("status") != "ok":
         err = (res.get("error") or "").lower()
@@ -81,7 +82,7 @@ def report_text(res: dict, disclaimer: str) -> str:
         add("")
     add(disclaimer)
     add("")
-    if res.get("status") == "bloqué":
+    if is_blocked(res):
         add("YouTube a refusé le téléchargement depuis le serveur (« not a bot »). La vidéo n'y est pour rien ; "
             "elle sera analysée à un prochain lancement.")
         return "\n".join(L) + "\n"

@@ -412,10 +412,13 @@ class VideoAnalyzer:
                     continue
                 ev.append((float(t[g + 1]), "pts", float(missing)))
                 if dt[g] >= 1.0:
-                    sev = 3 if dt[g] >= 5 else 2
+                    # quelques secondes perdues sont courantes sur une diffusion (le temps est passé : le chrono à
+                    # l'écran a avancé d'autant) ; un long trou peut cacher une partie retirée
+                    sev = 3 if dt[g] >= 10 else 2 if dt[g] >= 3 else 1
                     F.append(Finding("vidéo", "pts_gap", sev, "Trou dans la vidéo",
-                                     f"{missing} images manquantes ({dt[g]:.2f} s sautées). "
-                                     "Ça peut être une coupure du stream, ou une partie retirée.",
+                                     f"{missing} images manquantes ({dt[g]:.2f} s sautées). Souvent le stream qui "
+                                     "perd des images : vérifie que le chrono à l'écran a avancé du même temps. "
+                                     "Sinon, une partie a pu être retirée.",
                                      float(t[g]), float(t[g + 1])))
                 else:
                     small_missing += missing

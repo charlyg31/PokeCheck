@@ -42,3 +42,11 @@ batch.main(["--nouvelles", "--dossier", d])
 print("2e lancement, refaites :", sorted(calls))
 assert {"https://youtu.be/x1", "https://youtu.be/x2"} <= set(calls)
 print("ok")
+
+# anciens résultats (avant 1.3.0) : blocage enregistré comme une erreur → reconnu, affiché et refait
+from pokecheck.core.download import is_blocked
+from pokecheck.exports import status_of
+old = {"status": "erreur", "error": "ERROR: [youtube] HxA01frnEdI: Sign in to confirm you’re not a bot. This helps"}
+assert is_blocked(old) and status_of(old) == "Bloqué par YouTube"
+assert not is_blocked({"status": "erreur", "error": "Video unavailable"})
+print("anciens blocages reconnus ok")

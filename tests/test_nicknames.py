@@ -136,3 +136,12 @@ for s in seq3:
     s.p_species = None
 assert {t: track_samples(seq3).at("A", t) for t in want3} != want3
 print("2 « A » au même niveau, séparés par le sprite ok :", tr3.timeline)
+
+
+# --- évolution vue sans connaître l'espèce d'avant : avant l'évolution, c'est la forme précédente -------
+seq4 = ([S3(10, "Go! A!", "", hud="A"), S3(11, "A", "used LEER!", hud="A", p_lv=6)] +
+        [S3(100, "A evolved", "into NIDORINO!"), S3(110, "A evolved", "into NIDOKING!")])
+tr4 = track_samples(seq4)
+got4 = {t: tr4.at("A", t) for t in (20, 105, 120)}
+assert got4 == {20: "NIDORAN_M", 105: "NIDORINO", 120: "NIDOKING"}, (got4, tr4.timeline)
+print("forme d'avant l'évolution ok :", got4)

@@ -121,3 +121,16 @@ def outside_run(findings: list, w: RunWindow) -> int:
                 f"Situé {where} la run ({fmt_time(w.start)} – {fmt_time(w.end)}) : sans effet sur le résultat."
             n += 1
     return n
+
+
+def video_edges(findings: list, duration: float, margin: float = 15.0) -> int:
+    """Indices vidéo dans les toutes premières ou dernières secondes (début ou fin du stream, générique) :
+    ils ne peuvent rien cacher de la run, on les garde pour information."""
+    n = 0
+    for f in findings:
+        if f.source in ("vidéo", "audio") and f.time_s is not None and f.severity > 0 and \
+                (f.time_s < margin or f.time_s > duration - margin):
+            f.severity = 0
+            f.title = f"{f.title} ({'début' if f.time_s < margin else 'fin'} de la vidéo)"
+            n += 1
+    return n

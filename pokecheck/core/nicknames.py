@@ -75,6 +75,7 @@ class NickTracker:
         self.given = {norm(n): sp for n, sp in (given or {}).items()}
         self.wild_level = None             # niveau du dernier Pokémon sauvage (= niveau de capture)
         self._seen = None                  # (surnom, espèce, nombre d'échantillons d'affilée) du sprite de dos
+        self._send_ok = -1                 # dernier envoi au combat confirmé par le sprite
 
     # ---------------------------------------------------------------- consultation
     @property
@@ -214,10 +215,12 @@ class NickTracker:
         cur = m.species_at(t)
         if cur == sp:
             m.sure = True
+            self._send_ok = len(self.sends) - 1
             return
         if cur and same_mon_possible(cur, sp):
             m.set_species(sp, t)             # évolution pas vue à l'écran
             m.sure = True
+            self._send_ok = len(self.sends) - 1
             return
         if not m.sure:
             # espèce seulement déduite (capture attribuée au mauvais surnom) : le sprite la corrige
@@ -230,6 +233,7 @@ class NickTracker:
                 if psp == sp:
                     del self.pending[k]
                     break
+            self._send_ok = len(self.sends) - 1
             return
         # un autre Pokémon qui porte le même surnom
         other = [x for x in self.mons if x is not m and x.nick == nick and same_mon_possible(x.species_at(t), sp)
@@ -248,11 +252,12 @@ class NickTracker:
                     break
         if level is not None and (o.level is None or o.level < level):
             o.level = level
-        if self.sends and self.sends[-1][1] is m:
-            self.sends[-1] = (self.sends[-1][0], o)
+        if self.sends and self.sends[-1][1] is m and self._send_ok != len(self.sends) - 1:
+            self.sends[-1] = (self.sends[-1][0], o)      # l'envoi venait d'être attribué au mauvais Pokémon
         else:
-            self.sends.append((t, o))
+            self.sends.append((t, o))                    # changement de Pokémon dont le texte n'a pas été lu
         self.active = o
+        self._send_ok = len(self.sends) - 1
 
     def see(self, t, hud, p_lv, p_sp):
         """Sprite de dos lu : il compte à partir de deux échantillons d'affilée qui disent la même chose."""
@@ -300,10 +305,22 @@ class NickTracker:
             sp = match_species(m2.group(1))
             nick = norm(m1.group(1))
             if sp and nick and "?" not in nick:
-                mon = self.active if self.active is not None and self.active.nick == nick else None
-                if mon is None:
-                    mine = [x for x in self.mons if x.nick == nick]
+                from .sprites import later_forms, previous_form
+                # celui des Pokémon nommés ainsi qui peut évoluer en `sp` (le Pokémon sur le terrain d'abord)
+                mine = [x for x in self.mons if x.nick == nick]
+                can = [x for x in mine if x.species_at(t) is None or sp in later_forms(x.species_at(t))]
+                if self.active is not None and self.active in can:
+                    mon = self.active
+                elif can:
+                    mon = can[-1]
+                elif self.active is not None and self.active.nick == nick:
+                    mon = self.active
+                else:
                     mon = mine[-1] if mine else self._new_mon(nick, None, t)
+                if not mon.timeline and previous_form(sp):
+                    # espèce d'avant inconnue : c'est forcément la forme précédente (une seule en 1re génération),
+                    # sinon le Pokémon serait pris pour un Nidoking dès sa capture
+                    mon.timeline.append((-1e9, previous_form(sp)))
                 mon.set_species(sp, t)
                 mon.sure = True
             return

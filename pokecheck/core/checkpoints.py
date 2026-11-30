@@ -55,6 +55,13 @@ def analyze_checkpoints(points: list, video_duration: float = 0.0, claimed_time:
                                      f"{fmt_time(dv)} entre ces deux points (attendu ≈ {fmt_time(expected)}). "
                                      "Impossible sur une vidéo continue : du temps de jeu a été retiré.",
                                      a.video_t, b.video_t))
+                elif -excess > 120 + 0.01 * expected and dval == 0:
+                    # la même valeur relue : c'est l'écran CONTINUER / SAUVER d'une même sauvegarde (reset puis
+                    # reprise, sauvegarde faite tôt dans la run) ; le chrono, lui, continue
+                    F.append(Finding("timer", "igt_same_save", 0, "Même IGT relu plus tard",
+                                     f"L'IGT affiche toujours {fmt_time(a.value)} {fmt_time(dv)} plus tard : la même "
+                                     "sauvegarde a été rechargée (reset puis CONTINUER). Sans effet sur le chrono.",
+                                     a.video_t, b.video_t))
                 elif -excess > 120 + 0.01 * expected:
                     F.append(Finding("timer", "igt_behind", 1, "IGT en retard sur la vidéo",
                                      f"L'IGT n'a avancé que de {fmt_time(dval)} pour {fmt_time(dv)} de vidéo. "

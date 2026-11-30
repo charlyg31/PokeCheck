@@ -141,9 +141,10 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
             segs = [tuple(f[:5]) + ("outside",) if not (win.contains(f[0]) and win.contains(f[2])) else f
                     for f in segs]
         findings += reuse_findings(segs, "", True)
+    from .run_window import outside_run, video_edges
     if win:
-        from .run_window import outside_run
         outside_run(findings, win)
+    video_edges(findings, res.duration)
     out["findings"] = [f.to_dict() for f in findings]
     out["score"], out["label"] = suspicion_score(findings)
     try:

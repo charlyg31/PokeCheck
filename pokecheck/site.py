@@ -19,6 +19,7 @@ import sys
 from collections import defaultdict
 from datetime import date, datetime
 
+from .core.download import is_blocked
 from . import __version__
 from .core.models import fmt_time
 from .exports import CSV_NAME, DIR as DL_DIR, ZIP_NAME, human_size, write_exports
@@ -496,7 +497,7 @@ def build_site(folder: str = "pokecheck_resultats", top: int = 100):
                 a = (res or {}).get("analysis") or {}
                 if res is None:
                     status, bar = '<span class="chip wait">En attente</span>', ""
-                elif res.get("status") == "bloqué":
+                elif is_blocked(res):
                     status, bar = '<span class="chip wait" title="YouTube a refusé le téléchargement depuis le serveur">Bloqué par YouTube</span>', ""
                 elif res.get("status") != "ok":
                     err = (res.get("error") or "").lower()

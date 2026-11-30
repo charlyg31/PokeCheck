@@ -86,6 +86,11 @@ def later_forms(sp: str) -> set:
     return out
 
 
+def previous_form(sp: Optional[str]) -> Optional[str]:
+    """Espèce dont `sp` est l'évolution directe (NIDORINO -> NIDORAN_M), ou None."""
+    return next((a for a, bs in _evos().items() if sp in bs), None) if sp else None
+
+
 def family(sp: Optional[str]) -> Optional[str]:
     """Forme de base de la famille d'évolution (NIDORINO -> NIDORAN_M)."""
     if not sp:
