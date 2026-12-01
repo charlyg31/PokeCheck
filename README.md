@@ -53,7 +53,10 @@ compte YouTube connecté :
 ```
 ./lancer.sh --batch --nouvelles --instances 2 --cookies cookies.txt --site
 ```
-Un compte secondaire suffit. Moins d'instances en parallèle (2 au lieu de 4) limite aussi les blocages.
+Un compte secondaire suffit. Moins d'instances en parallèle (2 au lieu de 4) limite aussi les blocages. Le fichier `cookies.txt`
+n'est jamais modifié : chaque téléchargement travaille sur sa propre copie (yt-dlp réécrit les cookies à chaque
+fois, et plusieurs instances en parallèle abîmaient le fichier). Pour que les cookies durent, exporte-les depuis
+une fenêtre de navigation privée, puis ferme-la sans te déconnecter.
 
 Le site (`pokecheck_resultats/site/index.html`) est statique : il se met sur n'importe quel hébergement
 (GitHub Pages, serveur web…). Aux couleurs de la Game Boy : un onglet par catégorie, le classement trié par

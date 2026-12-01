@@ -50,3 +50,49 @@ old = {"status": "erreur", "error": "ERROR: [youtube] HxA01frnEdI: Sign in to co
 assert is_blocked(old) and status_of(old) == "Bloqué par YouTube"
 assert not is_blocked({"status": "erreur", "error": "Video unavailable"})
 print("anciens blocages reconnus ok")
+
+# cookies : chaque téléchargement travaille sur sa copie, le fichier donné n'est jamais réécrit (plusieurs
+# instances en parallèle l'abîmaient en le réécrivant toutes en même temps)
+import sys as _sys
+import tempfile
+import types
+
+import importlib
+
+from pokecheck.core import download as dl
+
+dl = importlib.reload(dl)               # la vraie fonction (le test ci-dessus l'a remplacée)
+seen = []
+
+
+class FakeYDL:
+    def __init__(self, opts):
+        self.opts = opts
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        with open(self.opts["cookiefile"], "w") as f:      # comme yt-dlp : réécrit les cookies à la fin
+            f.write("# réécrit\n")
+
+    def extract_info(self, url, download=True):
+        seen.append(self.opts["cookiefile"])
+        open(os.path.join(os.path.dirname(self.opts["outtmpl"]), "v [x].mp4"), "w").close()
+        return {"id": "x"}
+
+    def prepare_filename(self, info):
+        return os.path.join(os.path.dirname(self.opts["outtmpl"]), "v [x].mp4")
+
+
+_sys.modules["yt_dlp"] = types.SimpleNamespace(YoutubeDL=FakeYDL)
+d = tempfile.mkdtemp()
+ck = os.path.join(d, "cookies.txt")
+open(ck, "w").write("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tabc\n")
+before = open(ck).read()
+for k in range(2):
+    run = os.path.join(d, f"run{k}")
+    os.makedirs(run)
+    dl.download_video("https://youtu.be/x", run, cookies=ck)
+assert open(ck).read() == before and len(set(seen)) == 2 and ck not in seen, seen
+print("cookies jamais réécrits ok")

@@ -56,7 +56,13 @@ def download_video(url: str, folder: str, progress=None, max_height: int = 1080,
     cookies = cookies or os.environ.get("POKECHECK_COOKIES")
     if cookies:
         if os.path.isfile(cookies):
-            opts["cookiefile"] = cookies                       # fichier cookies.txt (format Netscape)
+            # yt-dlp réécrit le fichier de cookies à chaque téléchargement (il en retire ceux que YouTube refuse) :
+            # avec plusieurs instances en parallèle, elles l'écriraient toutes en même temps et l'abîmeraient.
+            # Chaque téléchargement travaille sur sa propre copie ; le fichier donné n'est jamais modifié.
+            import shutil
+            own = os.path.join(folder, ".cookies.txt")
+            shutil.copyfile(cookies, own)
+            opts["cookiefile"] = own                           # fichier cookies.txt (format Netscape)
         else:
             opts["cookiesfrombrowser"] = (cookies,)            # « firefox », « chrome »… sur la même machine
     try:
