@@ -221,7 +221,72 @@ def fit_textbox(gray, approx, box, mask):
     for dx in np.linspace(-0.03, 0.03, 7):
         for dy in np.linspace(-0.03, 0.03, 7):
             try_scale(sxb * (1 + dx), syb * (1 + dy))
-    return best[1], best[0]
+    rect = _profile_fit(gray, best[1]) or best[1]
+    return rect, best[0]
+
+
+# traits de la bordure de la boîte de texte (tuiles ┌─┐│└┘, gen1_font_extra.png), en pixels Game Boy
+_V_DARK, _V_LIGHT = (2, 4, 154, 156), (1, 3, 5, 6, 153, 155, 157, 158)
+_H_DARK, _H_LIGHT = (98, 100, 101, 138, 140, 141), (97, 99, 102, 103, 136, 137, 139, 142)
+
+
+def _best_line_fit(prof, base, dark, light, s0, lo, hi):
+    """Cherche (origine, échelle) qui place les traits de la bordure sur les creux du profil `prof` et les
+    intervalles entre eux sur les bosses (ou l'inverse pour une palette inversée). Le score est le pire écart :
+    TOUS les traits doivent tomber juste. Renvoie (écart, origine, échelle) en pixels du profil."""
+    n = len(prof)
+    xs = np.arange(n, dtype=np.float32)
+    dark = np.array(dark, np.float32) + 0.5
+    light = np.array(light, np.float32) + 0.5
+    best = (0.0, None, None)
+    for s in np.linspace(s0 * lo, s0 * hi, 121):
+        o = np.arange(base - 12 * s0, base + 12 * s0, 0.25, dtype=np.float32)
+        pd = o[:, None] + dark[None, :] * s
+        pl = o[:, None] + light[None, :] * s
+        ok = (pd.min(1) >= 0) & (pl.min(1) >= 0) & (pd.max(1) <= n - 1) & (pl.max(1) <= n - 1)
+        if not ok.any():
+            continue
+        o, pd, pl = o[ok], pd[ok], pl[ok]
+        vd, vl = np.interp(pd, xs, prof), np.interp(pl, xs, prof)
+        c = np.maximum(vl.min(1) - vd.max(1), vd.min(1) - vl.max(1))
+        k = int(np.argmax(c))
+        if c[k] > best[0]:
+            best = (float(c[k]), float(o[k]), float(s))
+    return best
+
+
+def _profile_fit(gray, rect):
+    """Recale la zone sur les traits de la bordure de la boîte de texte, vus dans des profils médians : en
+    largeur sur les lignes intérieures de la boîte (le texte disparaît dans la médiane, les deux traits
+    verticaux de chaque côté restent), en hauteur sur toute sa largeur. La corrélation du gabarit entier,
+    dominée par les longs traits horizontaux, peut accepter une boîte trop étroite d'une tuile ; pas ceci."""
+    H, W = gray.shape
+    x, y, w, h = rect
+    sx, sy = w / 160.0, h / 144.0
+    if sx < 1.5 or sy < 1.5:
+        return None                                   # petit écran : la corrélation suffit
+    g = gray.astype(np.float32)
+    r0, r1 = int(round(y + 106 * sy)), int(round(y + 134 * sy))
+    c0, c1 = int(max(0, round(x - 14 * sx))), int(min(W, round(x + 174 * sx)))
+    if r0 < 0 or r1 > H or r1 - r0 < 6 or c1 - c0 < 100:
+        return None
+    px = np.median(g[r0:r1, c0:c1], axis=0)
+    cx, ox, ssx = _best_line_fit(px, x - c0, _V_DARK, _V_LIGHT, sx, 0.88, 1.12)
+    if ox is None:
+        return None
+    x2 = c0 + ox
+    a0, a1 = int(max(0, round(x2 + 10 * ssx))), int(min(W, round(x2 + 150 * ssx)))
+    t0, t1 = int(max(0, round(y + 80 * sy))), int(min(H, round(y + 158 * sy)))
+    if a1 - a0 < 40 or t1 - t0 < 40:
+        return None
+    py = np.median(g[t0:t1, a0:a1], axis=1)
+    cy, oy, ssy = _best_line_fit(py, y - t0, _H_DARK, _H_LIGHT, sy, 0.9, 1.1)
+    if oy is None:
+        return None
+    contrast = float(np.percentile(g[t0:t1, a0:a1], 95) - np.percentile(g[t0:t1, a0:a1], 5))
+    if contrast <= 0 or cx < 0.25 * contrast or cy < 0.25 * contrast:
+        return None                                   # bordure pas nette : on garde la corrélation
+    return (float(x2), float(t0 + oy), 160.0 * ssx, 144.0 * ssy)
 
 
 def _sample_spread(path, dense_minutes=8.0, dense_step=1.0, spread=160, width=960):
@@ -343,13 +408,15 @@ def find_game_rect(path: str, minutes: float = 8.0, progress=None, refine: bool 
             chars, frac, boxf = 0.0, 0.0, 0.0
         # d'abord la boîte de texte à sa place exacte (arrondi : quelques images de plus ou de moins ne comptent
         # pas), puis la part d'images où l'on lit du texte, puis le nombre de lettres
-        key = (round(boxf * 20), round(frac * 20), chars)
+        # sans boîte alignée nulle part, une bordure de boîte de texte nettement reconnue vaut mieux que quelques
+        # « lettres » lues dans un décor (une zone minuscule sur un mur de briques se lit parfois en texte)
+        key = (round(boxf * 20), c >= 0.75, round(frac * 20), chars)
         if os.environ.get("POKECHECK_DEBUG"):
             print("  candidat", tuple(round(v, 1) for v in r), "score", round(c, 2), "→ recalé",
                   tuple(round(v, 1) for v in rr), "boîte", round(boxf, 2), "lisibilité", round(chars, 2), round(frac, 2))
         if best is None or key > best[0]:
             best = (key, rr, c)
-    (_b, _f, chars), rect, c = best
+    (_b, _strong, _f, chars), rect, c = best
     frac = _f / 20
     conf = max(c, min(1.0, 0.5 + 2.5 * frac)) if frac > 0 else c * 0.5
     progress(1.0, "Cadrage terminé")

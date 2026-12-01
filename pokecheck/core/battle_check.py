@@ -72,6 +72,10 @@ class Hit:
     bar_after_n: int = 0         # idem pour la barre adverse
     hp_verified: bool = False    # PV chiffrés confirmés par la barre de PV du joueur (avant et après)
     hp_verified_before: bool = False
+    trap_cont: bool = False      # tour suivant de Ligotage / Danse Flamme… : mêmes dégâts, ni critique ni précision
+    focus: bool = False          # l'attaquant a utilisé Puissance (Focus Energy) : critiques 4 fois plus rares (bug)
+    no_effect: bool = False      # « It doesn't affect X! » (immunité, Dévorêve sur un Pokémon éveillé) : ni dégâts
+                                 # ni message de critique
 
 
 def _same_name(a: str, b: str) -> bool:
@@ -83,8 +87,33 @@ def _letters(text: str) -> int:
     return sum(c.isalpha() for c in text)
 
 
+def _alnum(text: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", text.upper())
+
+
+def _like_used(l1: str, l2: str, last_used) -> bool:
+    """Lecture brouillée du dernier « X used Y! » (écran qui tremble, boîte décalée) ?"""
+    import difflib
+    ref = _alnum(last_used[1] + "USED" + g.data()["moves"][last_used[2]]["name"]) if last_used[2] else _alnum(last_used[1])
+    got = _alnum(l1 + l2)
+    return bool(got) and difflib.SequenceMatcher(None, got, ref).ratio() >= 0.6
+
+
+_KNOWN = re.compile(r"^(Go!|Do it!|Get'm!|En avant!|Attaque,|A toi,|À toi,|Wild |Enemy .* fainted|.* fainted!)|"
+                    r"(come back|sent|appeared|fainted|Got away|gained|grew to|K\.O\.|revient|sauvage|"
+                    r"rose|fell|poisoned|paralyzed|asleep|frozen|burned|confused|empoisonn|endormi|"
+                    r"gagne |perd )")
+
+
+def _known_text(l1: str, l2: str) -> bool:
+    """Texte de combat reconnu (il ne peut pas venir d'une lecture brouillée)."""
+    both = l1 + " " + l2
+    return bool(_KNOWN.search(both)) or any(c in both for c in CONTINUE + INTERRUPT)
+
+
 # textes du jeu (pret/pokered, einstein95/pokered-fr) où un Pokémon agit sans « X used Y! »
 CONTINUE = ("thrashing about", "attack continues", "cogne à fond", "attaque encore")
+TRAP_CONT = ("attack continues", "attaque encore")
 INTERRUPT = ("must recharge", "fast asleep", "can't move", "hurt itself", "its confusion", "fully paralyzed",
              "flinched", "unleashed energy", "is confused", "folie lui", "envoie la sauce", "dort", "paralysé",
              "a peur", "doit se reposer", "est confus")
@@ -96,7 +125,8 @@ def parse_battles(samples: list) -> list:
     st = {"trainer": False, "enemy": None, "e_lv": None, "nick": "", "p_lv": None,
           "p_stages": {"atk": 0, "def": 0, "spc": 0}, "e_stages": {"atk": 0, "def": 0, "spc": 0},
           "p_scr": {"reflect": False, "ls": False}, "e_scr": {"reflect": False, "ls": False},
-          "fresh": True, "owner": None, "stat": None, "acc": False, "last_mv": {"player": None, "enemy": None}}
+          "fresh": True, "owner": None, "stat": None, "acc": False, "last_mv": {"player": None, "enemy": None},
+          "focus": {"player": False, "enemy": False}}
     pending: Optional[Hit] = None
     last_hp, prev_hp, last_bar, prev_bar = None, None, None, None
     stable_hp, stable_bar = None, None
@@ -104,6 +134,7 @@ def parse_battles(samples: list) -> list:
     prev_text = None
     last_used = None          # (attaquant, nom, attaque) de la dernière attaque comptée
     other_since = True        # un autre texte de combat est apparu depuis
+    cand_text = None          # texte inconnu vu une fois, à confirmer
 
     def reset_enemy():
         nonlocal stable_bar, last_bar
@@ -111,6 +142,7 @@ def parse_battles(samples: list) -> list:
         st["e_stages"] = {"atk": 0, "def": 0, "spc": 0}
         st["e_scr"] = {"reflect": False, "ls": False}
         st["fresh"] = True
+        st["focus"]["enemy"] = False
 
     def finish():
         nonlocal pending
@@ -163,6 +195,8 @@ def parse_battles(samples: list) -> list:
                 finish()
         text = (s.l1, s.l2)
         if text == prev_text:
+            if cand_text is not None and text == cand_text:
+                other_since, cand_text = True, None      # texte inconnu relu à l'identique : il existe vraiment
             continue
         prev_text = text
         l1, l2 = s.l1, s.l2
@@ -170,9 +204,19 @@ def parse_battles(samples: list) -> list:
         same_attack = re.search(r"Critical|critique|effective|efficace|missed|échoué|affect|Hit the enemy|times!|"
                                 r"touché|fois!", l1 + " " + l2)
         if not is_used and not same_attack and _letters(l1 + l2) >= 4:
-            # vrai nouveau texte (pas l'écran vide d'une animation, ni une lecture brouillée)
-            if not (last_used and _same_name(l1, last_used[1]) and not l2.strip()):
-                other_since = True
+            # vrai nouveau texte (pas l'écran vide d'une animation, ni une lecture brouillée) ?
+            if last_used and _same_name(l1, last_used[1]) and not l2.strip():
+                pass
+            elif _known_text(l1, l2):
+                other_since, cand_text = True, None
+            elif not (last_used and _like_used(l1, l2, last_used)):
+                # Quand l'adversaire frappe, tout l'écran tremble : la boîte de texte bouge et se lit de travers
+                # pendant une demi-seconde. Un texte qu'on ne reconnaît pas ne compte qu'une fois relu à
+                # l'identique, sinon la même attaque serait comptée deux fois (et ses critiques une seule).
+                cand_text = text
+        elif is_used and not match_move(l2.split(" ", 1)[1].rstrip("!.") if " " in l2 else "") \
+                and _letters(l1) >= 3 and l2.rstrip().endswith("!"):
+            other_since = True                    # objet utilisé (« RED used POTION! ») : un vrai tour
         wild_en = l1.startswith("Wild") and "appeared" in l2
         wild_fr = l1.startswith("Un ") and l2.startswith("sauvage")
         fight = "to fight" in l2 or "se battre" in l2
@@ -183,6 +227,7 @@ def parse_battles(samples: list) -> list:
             st["p_stages"] = {"atk": 0, "def": 0, "spc": 0}
             st["p_scr"] = {"reflect": False, "ls": False}
             st["acc"] = False
+            st["focus"]["player"] = False
             reset_enemy()
         elif (l2.startswith("out ") and l1.endswith("sent")) or l1.startswith("fait appel"):
             finish()
@@ -192,6 +237,7 @@ def parse_battles(samples: list) -> list:
             finish()
             st["nick"] = (l1.split("!", 1)[1] if "!" in l1 and not l1.startswith("En avant") else l2).strip().rstrip("!")
             st["p_stages"] = {"atk": 0, "def": 0, "spc": 0}
+            st["focus"]["player"] = False
         elif any(c in l2 for c in CONTINUE):
             # Thrash / Petal Dance, attaques qui continuent (Wrap, Fire Spin…) : nouvelle attaque, même coup
             enemy = l1.startswith("Enemy") or l1.endswith(" ennemi") or l1.endswith(" ennemi's")
@@ -209,6 +255,10 @@ def parse_battles(samples: list) -> list:
                               hp_before=stable_hp, bar_before=(stable_bar if s.t - bar_t < 2.0 else None),
                               enemy_fresh=st["fresh"] and not enemy, acc_tainted=st["acc"])
                 pending.hp_verified_before = stable_ok
+                pending.focus = st["focus"][pending.attacker]
+                # « attack continues » : le jeu reprend les dégâts du premier tour sans nouveau tirage
+                # (pokered, CheckPlayerStatusConditions : USING_TRAPPING_MOVE -> getPlayerAnimationType)
+                pending.trap_cont = any(c in l2 for c in TRAP_CONT)
                 if not enemy:
                     st["fresh"] = False
         elif any(c in l1 + " " + l2 for c in INTERRUPT):
@@ -248,6 +298,7 @@ def parse_battles(samples: list) -> list:
                               dict(st["p_scr"]), dict(st["e_scr"]), hp_before=stable_hp, bar_before=(stable_bar if s.t - bar_t < 2.0 else None),
                               enemy_fresh=st["fresh"], acc_tainted=st["acc"])
                 pending.hp_verified_before = stable_ok
+                pending.focus = st["focus"][pending.attacker]
                 if not enemy:
                     st["fresh"] = False
         both = l1 + " " + l2
@@ -255,6 +306,12 @@ def parse_battles(samples: list) -> list:
             pending.crit = True
         if ("missed" in l2 or "échoué" in both or "chou" in l2) and pending:
             pending.missed = True
+        if pending and (re.search(r"(doesn't|didn't|does not) affect", both) or "n'affecte" in both
+                        or "affecte pas" in both):
+            pending.no_effect = True
+        if "getting pumped" in l2 or "accroît sa force" in l2 or "accroit sa force" in l2:
+            # Puissance (pokered, FocusEnergyEffect) : à cause d'un bug, divise par 4 le taux de critiques
+            st["focus"]["enemy" if (l1.startswith("Enemy") or "ennemi" in l1) else "player"] = True
         if l1.endswith("'s"):
             st["owner"] = "enemy" if l1.startswith("Enemy") else "player"
         if l2.startswith("gagne ") or l2.startswith("perd "):          # français : « X / gagne FOR! »
@@ -306,7 +363,7 @@ def check_hits(hits: list, observations: dict, species_at=None, require_verified
     for h in hits:
         mv = g.data()["moves"].get(h.move)
         if not mv or mv["power"] <= 1 or mv["effect"] in SKIP_EFFECTS or h.missed or not h.enemy_species \
-                or not h.enemy_level:
+                or not h.enemy_level or h.trap_cont or h.no_effect:
             continue
         now = species_at(h.player_nick, h.t) if species_at is not None else None
         ps = _player_stats(h.player_nick, h.t, observations, now)

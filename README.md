@@ -91,6 +91,13 @@ cadrage utilisé, avec des graduations en pixels. Ajoute la zone dans `zones.jso
 ```
 À peu près suffit (la zone est recalée toute seule) ; au lancement suivant du batch, la run est refaite.
 
+Sur un grand écran (6 à 8 pixels vidéo par pixel Game Boy), la boîte de texte est recalée sur les deux traits
+verticaux de chaque côté de sa bordure, lus dans un profil médian (le texte y disparaît) : la corrélation du
+gabarit entier, dominée par les longs traits horizontaux, acceptait parfois une boîte trop étroite d'une tuile,
+et le cadre partait alors de travers. Si la lecture reste presque nulle ou incohérente (qualité < 40/100), la
+run est marquée « Analyse partielle » au lieu de « Rien à signaler ». Les versions japonaises ne sont pas lues
+à l'écran (police japonaise non prise en charge) : seules la vidéo, le son et le temps sont vérifiés.
+
 **Pour que le cadrage automatique soit corrigé**, lance un diagnostic sur la run : il rassemble dans
 `diagnostic_<id>.zip` (environ 10 Mo) des images de la vidéo en pleine résolution et le journal détaillé du
 cadrage, sans garder la vidéo :
@@ -248,7 +255,14 @@ registre DIV de la Game Boy, jamais affiché). PokeCheck suit donc deux choses :
   chaque coup, d'après la vitesse de base et les attaques à taux élevé), au fil de la run, pour le joueur
   (favorables) et pour les adversaires (défavorables), avec la marge normale (± 2 écarts-types). Probabilité
   exacte (loi de Poisson-binomiale) d'avoir autant de chance ; affichée dans « Combats & DV → Critiques »,
-  dans le rapport HTML et dans `critiques.png` en ligne de commande.
+  dans le rapport HTML et dans `critiques.png` en ligne de commande. Ne comptent pas : les tours suivants de
+  Ligotage, Étreinte, Danse Flamme ou Claquoir (le jeu reprend les dégâts du premier tour sans nouveau tirage),
+  les attaques sans effet (« It doesn't affect »), et l'attaquant sous Puissance voit ses critiques divisés par
+  4 (bug du jeu). Quand l'adversaire frappe, tout l'écran tremble : la boîte de texte relue de travers ne crée
+  plus une deuxième attaque (avant la 1.3.2, chaque coup adverse comptait souvent deux fois, et la courbe des
+  critiques subis tombait vers la moitié de l'attendu).
+  Les runs envoyées sur speedrun.com restent un peu sous l'attendu pour les critiques subis : une run où un
+  critique adverse a coûté trop cher est en général recommencée, pas terminée ni envoyée.
 - **La cohérence statistique** : critiques, précision (touche si aléatoire < précision × 255 / 100), jets de
   dégâts et DV comparés aux probabilités exactes du jeu. Indice de chance global et par tranche de 5 minutes ;
   une run sans aucun passage malchanceux est signalée (signature d'une run recollée à partir des meilleures

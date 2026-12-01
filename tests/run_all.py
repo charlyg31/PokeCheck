@@ -21,6 +21,7 @@ UNIT = [
     ("test_sprites", "espèce du Pokémon du joueur reconnue à son sprite de dos"),
     ("test_run_window", "fenêtre de la run (essais avant, resets, suite de la diffusion)"),
     ("test_blocked", "blocage YouTube (« not a bot »)"),
+    ("test_textbox_fit", "grand écran : boîte de texte recalée sur sa bordure"),
 ]
 VIDEO = [
     ("test_dsum", "suivi du DSum (simulateur, long)"),

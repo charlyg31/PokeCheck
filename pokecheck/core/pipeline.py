@@ -107,6 +107,7 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
     if screen and regions.game and screen_ok:
         smp = []
         ev = gbscreen.scan_video(path, regions.game, progress=lambda p, m: progress(0.6 + 0.25 * p, m), samples=smp)
+        n_scan = len(smp)
         # essais avant la run, resets, suite de la diffusion : seule la run est vérifiée à l'écran
         from .run_window import find_run_window, window_finding
         win = find_run_window(smp, res.duration, claimed)
@@ -119,6 +120,19 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
         findings += rep.findings
         out["timeline"] = [[t, txt] for t, txt in rep.timeline]
         out["screen_quality"] = rep.quality
+        q = rep.quality or {}
+        if q.get("score", 100) < 40 or q.get("readings", 0) < max(20, 0.01 * n_scan):
+            # presque rien de lu, ou des valeurs qui changent sans arrêt : le cadre n'est pas sur le jeu (ou le
+            # texte n'est pas celui d'une version prise en charge) ; rien de ce qui vient de l'écran ne compte
+            why = (f"lecture de l'écran presque nulle ou incohérente (qualité {q.get('score', 0)}/100, "
+                   f"{q.get('readings', 0)} lectures utiles) : cadrage probablement faux")
+            out["screen_status"] = dict(out.get("screen_status") or {}, ok=False, reason=why)
+            for f in rep.findings:
+                if f.severity > 0:
+                    f.severity = 0
+            findings.append(Finding("écran", "screen_unreliable", 0, "Lecture de l'écran pas fiable",
+                                    f"Analyse partielle : {why}. Les points tirés de l'écran sont seulement indiqués. "
+                                    "Corrige la zone de jeu dans zones.json, ou lance --diagnostic sur cette run."))
         if rep.rng is not None and rep.rng.crits:
             from .rng_track import crit_chart_png, crit_stats
             out["charts"]["crits"] = base64.b64encode(crit_chart_png(rep.rng.crits)).decode()

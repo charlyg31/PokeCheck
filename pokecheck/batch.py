@@ -129,7 +129,17 @@ def analyze_one(run: dict, out_dir: str, history_cache: dict, max_height: int = 
             from .core.models import Regions
             regions = Regions(game=tuple(float(v) for v in run["zone"]))
             log(f"  zone de jeu donnée à la main : {run['zone']}")
-        result["analysis"] = analyze_full(path, versions, regions=regions, claimed=run["time"], progress=prog)
+        jpn = "(JPN)" in (run.get("category") or "") or "Japanese" in (run.get("subcategory") or "")
+        result["analysis"] = analyze_full(path, versions, regions=regions, claimed=run["time"], progress=prog,
+                                          screen=not jpn)
+        if jpn:
+            why = ("version japonaise : le texte japonais n'est pas encore lu ; seuls les contrôles de la vidéo, "
+                   "du son et du temps sont faits")
+            result["analysis"]["screen_status"] = {"ok": False, "reason": why}
+            result["analysis"]["findings"].insert(0, {
+                "source": "écran", "kind": "screen_language", "severity": 0, "severity_label": "Info",
+                "title": "Écran non lu (version japonaise)", "detail": "Analyse partielle : " + why + ".",
+                "time_s": None, "end_s": None})
         if h and h < max_height * 0.7:
             result["analysis"]["findings"].insert(0, {
                 "source": "vidéo", "kind": "low_res", "severity": 0, "severity_label": "Info",

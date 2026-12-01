@@ -67,8 +67,8 @@ def track(hits: list, species_of_nick: dict, stats_obs: dict = None, dv_results:
     data = g.data()
     for h in hits:
         mv = data["moves"].get(h.move)
-        if not mv or mv["power"] <= 1:
-            continue
+        if not mv or mv["power"] <= 1 or getattr(h, "trap_cont", False) or getattr(h, "no_effect", False):
+            continue          # tour suivant d'une attaque piégeante : ni critique ni précision tirés
         player_turn = h.attacker == "player"
         if player_turn:
             att_sp = species_of_nick(h.player_nick, h.t) if callable(species_of_nick) \
@@ -90,7 +90,7 @@ def track(hits: list, species_of_nick: dict, stats_obs: dict = None, dv_results:
         if h.missed or not att_sp:
             continue
         # coup critique
-        p_crit = g.crit_chance(g.sp(att_sp)["base"][3], mv["high_crit"])
+        p_crit = g.crit_chance(g.sp(att_sp)["base"][3], mv["high_crit"], getattr(h, "focus", False))
         if 0 < p_crit < 1:
             rep.crits.append(CritEvent(h.t, "player" if player_turn else "enemy", p_crit, h.crit,
                                        f"{who} : {name}"))
