@@ -1,0 +1,652 @@
+{
+"growth": [
+[
+1,
+1,
+0,
+0,
+0
+],
+[
+3,
+4,
+10,
+0,
+30
+],
+[
+3,
+4,
+20,
+0,
+70
+],
+[
+6,
+5,
+-15,
+100,
+140
+],
+[
+4,
+5,
+0,
+0,
+0
+],
+[
+5,
+4,
+0,
+0,
+0
+]
+],
+"species": {
+"ABRA": [
+73,
+3
+],
+"AERODACTYL": [
+202,
+5
+],
+"ALAKAZAM": [
+186,
+3
+],
+"ARBOK": [
+147,
+0
+],
+"ARCANINE": [
+213,
+5
+],
+"ARTICUNO": [
+215,
+5
+],
+"BEEDRILL": [
+159,
+0
+],
+"BELLSPROUT": [
+84,
+3
+],
+"BLASTOISE": [
+210,
+3
+],
+"BULBASAUR": [
+64,
+3
+],
+"BUTTERFREE": [
+160,
+0
+],
+"CATERPIE": [
+53,
+0
+],
+"CHANSEY": [
+255,
+4
+],
+"CHARIZARD": [
+209,
+3
+],
+"CHARMANDER": [
+65,
+3
+],
+"CHARMELEON": [
+142,
+3
+],
+"CLEFABLE": [
+129,
+4
+],
+"CLEFAIRY": [
+68,
+4
+],
+"CLOYSTER": [
+203,
+5
+],
+"CUBONE": [
+87,
+0
+],
+"DEWGONG": [
+176,
+0
+],
+"DIGLETT": [
+81,
+0
+],
+"DITTO": [
+61,
+0
+],
+"DODRIO": [
+158,
+0
+],
+"DODUO": [
+96,
+0
+],
+"DRAGONAIR": [
+144,
+5
+],
+"DRAGONITE": [
+218,
+5
+],
+"DRATINI": [
+67,
+5
+],
+"DROWZEE": [
+102,
+0
+],
+"DUGTRIO": [
+153,
+0
+],
+"EEVEE": [
+92,
+0
+],
+"EKANS": [
+62,
+0
+],
+"ELECTABUZZ": [
+156,
+0
+],
+"ELECTRODE": [
+150,
+0
+],
+"EXEGGCUTE": [
+98,
+5
+],
+"EXEGGUTOR": [
+212,
+5
+],
+"FARFETCHD": [
+94,
+0
+],
+"FEAROW": [
+162,
+0
+],
+"FLAREON": [
+198,
+0
+],
+"GASTLY": [
+95,
+3
+],
+"GENGAR": [
+190,
+3
+],
+"GEODUDE": [
+86,
+3
+],
+"GLOOM": [
+132,
+3
+],
+"GOLBAT": [
+171,
+0
+],
+"GOLDEEN": [
+111,
+0
+],
+"GOLDUCK": [
+174,
+0
+],
+"GOLEM": [
+177,
+3
+],
+"GRAVELER": [
+134,
+3
+],
+"GRIMER": [
+90,
+0
+],
+"GROWLITHE": [
+91,
+5
+],
+"GYARADOS": [
+214,
+5
+],
+"HAUNTER": [
+126,
+3
+],
+"HITMONCHAN": [
+140,
+0
+],
+"HITMONLEE": [
+139,
+0
+],
+"HORSEA": [
+83,
+0
+],
+"HYPNO": [
+165,
+0
+],
+"IVYSAUR": [
+141,
+3
+],
+"JIGGLYPUFF": [
+76,
+4
+],
+"JOLTEON": [
+197,
+0
+],
+"JYNX": [
+137,
+0
+],
+"KABUTO": [
+119,
+0
+],
+"KABUTOPS": [
+201,
+0
+],
+"KADABRA": [
+145,
+3
+],
+"KAKUNA": [
+71,
+0
+],
+"KANGASKHAN": [
+175,
+0
+],
+"KINGLER": [
+206,
+0
+],
+"KOFFING": [
+114,
+0
+],
+"KRABBY": [
+115,
+0
+],
+"LAPRAS": [
+219,
+5
+],
+"LICKITUNG": [
+127,
+0
+],
+"MACHAMP": [
+193,
+3
+],
+"MACHOKE": [
+146,
+3
+],
+"MACHOP": [
+88,
+3
+],
+"MAGIKARP": [
+20,
+5
+],
+"MAGMAR": [
+167,
+0
+],
+"MAGNEMITE": [
+89,
+0
+],
+"MAGNETON": [
+161,
+0
+],
+"MANKEY": [
+74,
+0
+],
+"MAROWAK": [
+124,
+0
+],
+"MEOWTH": [
+69,
+0
+],
+"METAPOD": [
+72,
+0
+],
+"MEW": [
+64,
+3
+],
+"MEWTWO": [
+220,
+5
+],
+"MOLTRES": [
+217,
+5
+],
+"MR_MIME": [
+136,
+0
+],
+"MUK": [
+157,
+0
+],
+"NIDOKING": [
+195,
+3
+],
+"NIDOQUEEN": [
+194,
+3
+],
+"NIDORAN_F": [
+59,
+3
+],
+"NIDORAN_M": [
+60,
+3
+],
+"NIDORINA": [
+117,
+3
+],
+"NIDORINO": [
+118,
+3
+],
+"NINETALES": [
+178,
+0
+],
+"ODDISH": [
+78,
+3
+],
+"OMANYTE": [
+120,
+0
+],
+"OMASTAR": [
+199,
+0
+],
+"ONIX": [
+108,
+0
+],
+"PARAS": [
+70,
+0
+],
+"PARASECT": [
+128,
+0
+],
+"PERSIAN": [
+148,
+0
+],
+"PIDGEOT": [
+172,
+3
+],
+"PIDGEOTTO": [
+113,
+3
+],
+"PIDGEY": [
+55,
+3
+],
+"PIKACHU": [
+82,
+0
+],
+"PINSIR": [
+200,
+5
+],
+"POLIWAG": [
+77,
+3
+],
+"POLIWHIRL": [
+131,
+3
+],
+"POLIWRATH": [
+185,
+3
+],
+"PONYTA": [
+152,
+0
+],
+"PORYGON": [
+130,
+0
+],
+"PRIMEAPE": [
+149,
+0
+],
+"PSYDUCK": [
+80,
+0
+],
+"RAICHU": [
+122,
+0
+],
+"RAPIDASH": [
+192,
+0
+],
+"RATICATE": [
+116,
+0
+],
+"RATTATA": [
+57,
+0
+],
+"RHYDON": [
+204,
+5
+],
+"RHYHORN": [
+135,
+5
+],
+"SANDSHREW": [
+93,
+0
+],
+"SANDSLASH": [
+163,
+0
+],
+"SCYTHER": [
+187,
+0
+],
+"SEADRA": [
+155,
+0
+],
+"SEAKING": [
+170,
+0
+],
+"SEEL": [
+100,
+0
+],
+"SHELLDER": [
+97,
+5
+],
+"SLOWBRO": [
+164,
+0
+],
+"SLOWPOKE": [
+99,
+0
+],
+"SNORLAX": [
+154,
+5
+],
+"SPEAROW": [
+58,
+0
+],
+"SQUIRTLE": [
+66,
+3
+],
+"STARMIE": [
+207,
+5
+],
+"STARYU": [
+106,
+5
+],
+"TANGELA": [
+166,
+0
+],
+"TAUROS": [
+211,
+5
+],
+"TENTACOOL": [
+105,
+5
+],
+"TENTACRUEL": [
+205,
+5
+],
+"VAPOREON": [
+196,
+0
+],
+"VENOMOTH": [
+138,
+0
+],
+"VENONAT": [
+75,
+0
+],
+"VENUSAUR": [
+208,
+3
+],
+"VICTREEBEL": [
+191,
+3
+],
+"VILEPLUME": [
+184,
+3
+],
+"VOLTORB": [
+103,
+0
+],
+"VULPIX": [
+63,
+0
+],
+"WARTORTLE": [
+143,
+3
+],
+"WEEDLE": [
+52,
+0
+],
+"WEEPINBELL": [
+151,
+3
+],
+"WEEZING": [
+173,
+0
+],
+"WIGGLYTUFF": [
+109,
+4
+],
+"ZAPDOS": [
+216,
+5
+],
+"ZUBAT": [
+54,
+0
+]
+}
+}

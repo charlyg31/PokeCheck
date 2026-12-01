@@ -187,6 +187,21 @@ temps annoncé sur speedrun.com. L'écran n'est vérifié que pendant la run (pa
 venus des essais), et ce que l'analyse vidéo trouve avant ou après (gels, coupures, passages identiques) est
 seulement indiqué, sans compter.
 
+### 💾 Retour en arrière du jeu (sauvegarde rechargée, essais montés)
+Le RNG de la 1re génération ne se suit pas depuis une vidéo (il mélange à chaque tirage le registre DIV de la
+console, qui dépend de chaque cycle depuis l'allumage). Mais l'état du jeu a une comptabilité stricte, et une
+sauvegarde rechargée (savestate) ou un montage de plusieurs essais la casse :
+- **le niveau ne baisse jamais** : chaque Pokémon (surnom + espèce vue sur le sprite) est suivi niveau par
+  niveau ; un niveau déjà dépassé qui revient, avec les mêmes PV max qu'avant, est signalé. Un deuxième Pokémon
+  du même nom (niveaux qui alternent) ou un chiffre mal lu (mêmes PV max à deux niveaux) ne le sont pas ;
+- **l'expérience ne baisse jamais** : chaque « X gained N EXP. Points! » est relu et gardé seulement s'il
+  respecte la formule exacte du jeu (expérience de base de l'adversaire × niveau / 7, partagée, x1,5 contre un
+  dresseur ou pour un Pokémon échangé : engine/battle/experience.asm). Si un Pokémon a gagné de quoi passer au
+  niveau suivant (courbes de croissance du jeu) mais est encore au même niveau ensuite, de l'expérience a été
+  perdue. Pas de comptabilité avec le Multi Exp, ni quand deux Pokémon du même nom ont combattu ensemble ;
+- **les vitamines** (PV Plus, Protéine, Fer, Carbone, Calcium : « A's ATTACK rose. ») ajoutent 2560 points de
+  stat exp ; elles sont relevées et comptées dans la vérification des DV et des stats.
+
 ### 🛡️ Fiabilité
 Rien de ce qui vient de l'écran n'est pris pour argent comptant :
 - les PV chiffrés du joueur doivent donner exactement la barre affichée (`hp × 48 ÷ max` pixels) ;
@@ -307,7 +322,8 @@ Les zones et les points de contrôle sont enregistrés à côté de la vidéo (`
 Les polices viennent de pret/pokered (`gen1_font.png`) et einstein95/pokered-fr (`gen1_font_fr.png`). `pokecheck/data/gen1.json` est généré par
 `python tools/extract_pokered.py chemin/pokered chemin/pokeyellow chemin/pokered-fr`. Les sprites de dos
 (`gen1_back.png`, identiques dans Jaune) et les évolutions (`gen1_evos.json`) viennent de pret/pokered :
-`python tools/extract_sprites.py chemin/pokered` et `python tools/extract_evos.py chemin/pokered`.
+`python tools/extract_sprites.py chemin/pokered` et `python tools/extract_evos.py chemin/pokered` ; l'expérience
+(`gen1_exp.json`) : `python tools/extract_exp.py chemin/pokered`.
 
 ## Tests
 

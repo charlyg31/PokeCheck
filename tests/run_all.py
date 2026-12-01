@@ -22,6 +22,7 @@ UNIT = [
     ("test_run_window", "fenêtre de la run (essais avant, resets, suite de la diffusion)"),
     ("test_blocked", "blocage YouTube (« not a bot »)"),
     ("test_textbox_fit", "grand écran : boîte de texte recalée sur sa bordure"),
+    ("test_ledger", "expérience, niveaux et vitamines (retour en arrière du jeu)"),
 ]
 VIDEO = [
     ("test_dsum", "suivi du DSum (simulateur, long)"),

@@ -186,6 +186,11 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
             return False      # même niveau, stats différentes : un autre Pokémon
         return True
 
+    # vitamines données (stat exp) et autres comptes qui ne reviennent jamais en arrière
+    from .ledger import read_ledger, check_ledger, statexp_bonus
+    vit = read_ledger(samples) if samples else None
+    if vit:
+        rep.timeline.extend(vit.timeline)
     individuals = {}           # clé affichée -> (surnom, observations, sûr)
     shared = set()
     by_sprite = {}             # surnom -> espèces distinguées par leur sprite
@@ -256,6 +261,8 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
                 t, lvl, stats = o[0], o[1], o[2]
                 before = [(s_, 1) for tk, s_ in kos if tk <= t]
                 se = g.statexp_from_kos(before)
+                if vit:
+                    se = tuple(min(65535, a + b) for a, b in zip(se, statexp_bonus(vit, norm(nick), t)))
                 # marge : partages d'expérience et K.O. hors champ ne sont pas visibles à l'écran
                 margin = max(64, int(max(se) * 0.15))
                 if not sure:
@@ -331,6 +338,21 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
         with_hp = [x for x in (samples or []) if x.p_hp is not None]
         bar_ok = sum(1 for x in with_hp if getattr(x, "p_bar", None) is not None) >= 0.3 * max(1, len(with_hp))
         F.extend(check_hits(hits, stats_obs, species_at, require_verified=bar_ok and len(with_hp) >= 20))
+        # expérience et niveaux : ils ne reviennent jamais en arrière (sauvegarde rechargée, essais montés)
+        led = read_ledger(samples, hits)
+        shared_fam = {(norm(n_), f_) for (n_, _o, sure_, f_) in individuals.values() if not sure_}
+        cnt = {}
+        for m_ in nicks.mons:
+            sp_ = m_.timeline[-1][1] if m_.timeline else None
+            if sp_:
+                k_ = (m_.nick, family(sp_))
+                cnt[k_] = cnt.get(k_, 0) + 1
+        shared_fam |= {k_ for k_, c_ in cnt.items() if c_ > 1}
+        F.extend(check_ledger(led, shared_fam))
+        for t_, n_, pts_, ok_, _f in led.gains:
+            rep.timeline.append((t_, f"EXP : {n_} +{pts_}" + ("" if ok_ else " (nombre lu non vérifié)")))
+        if led.exp_all:
+            rep.timeline.append((0.0, "Multi Exp utilisé : pas de comptabilité de l'expérience"))
         rep.timeline.sort(key=lambda x: x[0])
         from .rng_track import track
         rep.rng = track(hits, species_at, stats_obs, rep.dv)
