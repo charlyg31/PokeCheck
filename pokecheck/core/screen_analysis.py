@@ -349,6 +349,9 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
                 cnt[k_] = cnt.get(k_, 0) + 1
         shared_fam |= {k_ for k_, c_ in cnt.items() if c_ > 1}
         F.extend(check_ledger(led, shared_fam))
+        from .ledger import hp_findings, money_findings
+        F.extend(hp_findings(samples))
+        F.extend(money_findings(samples))
         for t_, n_, pts_, ok_, _f in led.gains:
             rep.timeline.append((t_, f"EXP : {n_} +{pts_}" + ("" if ok_ else " (nombre lu non vérifié)")))
         if led.exp_all:

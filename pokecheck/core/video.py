@@ -373,10 +373,15 @@ class VideoAnalyzer:
         if self.analyze_audio and not self._cancel:
             from .audio import analyze_audio
             try:
+                env = []
                 a_find, a_events, a_dur = analyze_audio(
-                    self.path, lambda p, m: progress(0.86 + 0.12 * p, m))
+                    self.path, lambda p, m: progress(0.86 + 0.12 * p, m), onsets=env)
                 res.findings.extend(a_find)
                 res.events.extend(a_events)
+                if env and has["game"]:
+                    # le son du jeu et l'image du jeu restent-ils calés de la même façon tout du long ?
+                    from .avsync import av_findings
+                    res.findings.extend(av_findings(res.times, res.metrics["game"], env[0], res.fps))
                 if a_dur and abs(a_dur - res.duration) > 1.0:
                     res.findings.append(Finding(
                         "audio", "av_length", 1,

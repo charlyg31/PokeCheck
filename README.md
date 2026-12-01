@@ -154,7 +154,7 @@ Conseils de réglage :
 | **Images manquantes** | Trous dans l'horodatage de la vidéo (moins de 3 s : indice faible, courant sur une diffusion ; le chrono à l'écran doit avoir avancé d'autant) |
 | **Gels** | Image entièrement figée qui peut masquer un raccord (indice faible : sur une diffusion, c'est presque toujours le stream qui perd des images) |
 | **Netteté** | Portion ré-encodée (qualité différente des zones fixes) |
-| **Audio** | Micro-coupures numériques, sauts de volume, durée audio ≠ vidéo |
+| **Audio** | Micro-coupures numériques, sauts de volume, durée audio ≠ vidéo, décalage son/image qui change d'un coup (sessions d'enregistrement recollées) |
 | **Passages copiés** | Séquences de jeu identiques image par image dans la même vidéo ou avec une autre run (deux vraies tentatives n'ont jamais le même RNG). Si le timer et la webcam diffèrent aux deux endroits, c'est le jeu qui a rejoué la même séquence (démarrage après un reset, même manip) : simple indice |
 | **Points de contrôle** | Timer LiveSplit et IGT relevés à la main, comparés à la durée réelle de la vidéo |
 | **Lecture automatique du timer** | À partir d'un seul point de contrôle, l'outil apprend la police du timer dans la vidéo, lit le timer sur toute la run et repère chaque saut par rapport à la vidéo |
@@ -200,7 +200,20 @@ sauvegarde rechargée (savestate) ou un montage de plusieurs essais la casse :
   niveau suivant (courbes de croissance du jeu) mais est encore au même niveau ensuite, de l'expérience a été
   perdue. Pas de comptabilité avec le Multi Exp, ni quand deux Pokémon du même nom ont combattu ensemble ;
 - **les vitamines** (PV Plus, Protéine, Fer, Carbone, Calcium : « A's ATTACK rose. ») ajoutent 2560 points de
-  stat exp ; elles sont relevées et comptées dans la vérification des DV et des stats.
+  stat exp ; elles sont relevées et comptées dans la vérification des DV et des stats ;
+- **les PV ne remontent pas tout seuls en combat** : entre deux lectures sûres (même nombre deux fois, d'accord
+  avec la barre) du même Pokémon (surnom, espèce, PV max), des PV qui remontent sans objet, Repos, Soin, Vol-Vie
+  ou Vampigraine lus entre les deux sont signalés. Au moindre texte inconnu entre les deux, rien n'est conclu ;
+- **l'argent ne sort pas de nulle part** : l'argent affiché (boîte du magasin, carte dresseur) ne peut pas
+  dépasser l'argent d'avant + les gains de fin de combat, ventes et Jackpot lus entre-temps (les achats ne font
+  que baisser). Comparé seulement si chaque combat de dresseur entre les deux a son gain lu.
+
+Une run découpée avec des sauvegardes d'émulateur, coupée exactement à l'image de la sauvegarde, garde tout
+cela parfaitement continu : c'est le **décalage son/image** qui la trahit. Les bruits du jeu (menu, coups, entrée
+en combat, PV qui descendent) démarrent avec ce qui change à l'écran ; le décalage entre le son et l'image est
+mesuré par tranches de 2 minutes (corrélation entre les attaques du son et les changements brusques de l'écran
+du jeu). Il reste le même tout au long d'un enregistrement continu ; deux sessions d'enregistrement recollées
+n'ont presque jamais exactement le même, et le décalage change alors d'un coup à l'endroit de la coupure.
 
 ### 🛡️ Fiabilité
 Rien de ce qui vient de l'écran n'est pris pour argent comptant :

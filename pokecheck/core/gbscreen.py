@@ -270,6 +270,24 @@ def status_screen(sc: Screen):
 _IGT_RE = re.compile(r"(TIME|TEMPS|ZEIT|TIEMPO|TEMPO)\S*\s*(\d{1,3})\S(\d\d)")
 
 
+_MONEY_RE = re.compile(r"(MONEY|ARGENT)[^\d]{0,3}(\d{1,6})")
+_MONEY_LABEL = re.compile(r"MONEY|ARG\.")
+
+
+def money(sc: Screen):
+    """Argent affiché : boîte du magasin (pret/pokered DisplayMoneyBox : « MONEY » en haut à droite, la somme
+    juste dessous) ou carte dresseur (« MONEY/¥3000 »)."""
+    if _MONEY_LABEL.search(sc.text(0, 11, 20)):
+        m = re.search(r"¥?\s*(\d{1,6})", sc.text(1, 11, 20))
+        if m:
+            return int(m.group(1))
+    for r in range(18):
+        m = _MONEY_RE.search(sc.text(r))
+        if m:
+            return int(m.group(2))
+    return None
+
+
 def igt(sc: Screen):
     for r in range(18):
         m = _IGT_RE.search(sc.text(r))
@@ -609,6 +627,7 @@ class Sample:
     luma: float = 0.0
     p_bar: Optional[int] = None
     p_species: Optional[str] = None       # espèce reconnue au sprite de dos (None si incertain)
+    money: Optional[int] = None           # argent affiché (magasin, carte dresseur)
 
 
 def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lambda: False, samples=None) -> list:
@@ -653,7 +672,7 @@ def scan_video(path: str, rect, every_s: float = 0.2, progress=None, cancel=lamb
                         p_sp = r[0] if r else None
                     samples.append(Sample(t, l1, l2, sc.text(7, 10, 20), php, pmax,
                                           p_lv, read_number(sc, 1, 5, 6),
-                                          e_bar, float(gbi.mean()), p_bar, p_sp))
+                                          e_bar, float(gbi.mean()), p_bar, p_sp, money(sc)))
                 found = {}
                 te = text_event(sc)
                 if te:

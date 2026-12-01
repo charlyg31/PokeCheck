@@ -23,6 +23,7 @@ UNIT = [
     ("test_blocked", "blocage YouTube (« not a bot »)"),
     ("test_textbox_fit", "grand écran : boîte de texte recalée sur sa bordure"),
     ("test_ledger", "expérience, niveaux et vitamines (retour en arrière du jeu)"),
+    ("test_hp_money", "PV qui remontent sans soin, argent sorti de nulle part"),
 ]
 VIDEO = [
     ("test_dsum", "suivi du DSum (simulateur, long)"),
@@ -34,6 +35,7 @@ VIDEO = [
     ("test_hard", "écran coupé, petit écran flou"),
     ("test_reuse_routine", "copies contre routines répétées"),
     ("test_reuse_replay", "séquence rejouée par le jeu contre vidéo recollée"),
+    ("test_avsync", "décalage son/image : continu contre sessions recollées"),
     ("test_batch", "batch speedrun.com (simulé)"),
     ("test_parallel", "plusieurs instances"),
     ("test_zones", "zone de jeu donnée à la main (zones.json)"),

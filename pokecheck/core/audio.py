@@ -27,7 +27,38 @@ def ffmpeg_exe() -> str:
         raise RuntimeError("ffmpeg introuvable (installe imageio-ffmpeg)") from e
 
 
-def analyze_audio(path: str, progress=None):
+class _Flux:
+    """Attaques du son (flux spectral) toutes les 10 ms : un bruit du jeu qui démarre (bip de menu, coup,
+    entrée en combat) fait monter d'un coup l'énergie de certaines fréquences."""
+    N = 512
+
+    def __init__(self):
+        self.buf = np.zeros(0, dtype=np.float32)
+        self.prev = None
+        self.out = []
+        self.win = np.hanning(self.N).astype(np.float32)
+
+    def feed(self, x):
+        y = np.concatenate([self.buf, x])
+        n = (len(y) - self.N) // WIN + 1 if len(y) >= self.N else 0
+        if n <= 0:
+            self.buf = y
+            return
+        idx = np.arange(n)[:, None] * WIN + np.arange(self.N)[None, :]
+        spec = np.abs(np.fft.rfft(y[idx] * self.win, axis=1)).astype(np.float32)
+        spec = np.log1p(100 * spec)
+        prev = self.prev if self.prev is not None else spec[:1]
+        d = np.diff(np.concatenate([prev, spec]), axis=0)
+        self.out.append(np.maximum(d, 0).sum(axis=1))
+        self.prev = spec[-1:]
+        self.buf = y[n * WIN:]
+
+    def envelope(self):
+        return np.concatenate(self.out) if self.out else np.zeros(0, dtype=np.float32)
+
+
+def analyze_audio(path: str, progress=None, onsets: list = None):
+    """onsets : liste à remplir avec l'enveloppe des attaques du son (une valeur toutes les 10 ms)."""
     progress = progress or (lambda p, m: None)
     cmd = [ffmpeg_exe(), "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"]
     flags = 0
@@ -40,12 +71,15 @@ def analyze_audio(path: str, progress=None):
     total = 0
     dropouts = []        # (t_debut, durée)
     carry = np.zeros(0, dtype=np.float32)
+    flux = _Flux() if onsets is not None else None
     chunk_bytes = SR * 4 * 2
     while True:
         buf = proc.stdout.read(chunk_bytes)
         if not buf:
             break
         x = np.frombuffer(buf[: len(buf) // 4 * 4], dtype=np.float32)
+        if flux is not None:
+            flux.feed(x)
         # trous numériques (silence parfait au milieu du son)
         silent = np.abs(x) < 1e-5
         # parcours vectorisé des séquences de silence
@@ -79,6 +113,8 @@ def analyze_audio(path: str, progress=None):
         if total % (SR * 60) < len(x):
             progress(0.0, f"Audio : {fmt_time(total / SR)}")
     proc.wait()
+    if flux is not None:
+        onsets.append(flux.envelope())
     findings, events = [], []
     if total == 0:
         findings.append(Finding("audio", "no_audio", 0, "Pas de piste audio"))

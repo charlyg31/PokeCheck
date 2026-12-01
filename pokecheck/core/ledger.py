@@ -289,3 +289,146 @@ def statexp_bonus(L: Ledger, nick: str, t: float) -> tuple:
             if se[i] < 25600:
                 se[i] += 2560
     return tuple(se)
+
+
+# ---------------------------------------------------------------- PV du joueur en combat
+_HEAL_EFFECTS = {"HEAL_EFFECT", "DRAIN_HP_EFFECT", "DREAM_EATER_EFFECT", "LEECH_SEED_EFFECT"}
+# textes de combat qui ne rendent jamais de PV au joueur (pret/pokered et pokered-fr, data/text)
+_NEUTRAL = re.compile(r"Critical|critique|effective|efficace|missed|échoué|affect|rose|fell|sharply|greatly|"
+                      r"fainted|K\.O\.|paralyzed|paralysé|poisoned|empoisonn|burned|brûl|confused|confus|"
+                      r"hurt itself|fast asleep|can't move|flinched|recharge|continues|thrashing|frozen|gel|"
+                      r"Hit the enemy|times!|fois!|touché|wore off|disabled|tightened|Enemy|ennemi")
+_HEALING = re.compile(r"recover|regain|restor|health|healthy|Sucked|sucked|dream|sap|seed|POTION|"
+                      r"récupère|regagne|soign|santé|rêve|VAMPI|repos|reposer", re.I)
+
+
+def _verified_hp(s):
+    from .gbscreen import hp_to_pixels
+    php, pmax, pbar = getattr(s, "p_hp", None), getattr(s, "p_max", None), getattr(s, "p_bar", None)
+    if php is None or not pmax or pbar is None or php > pmax:
+        return None
+    return php if abs(hp_to_pixels(php, pmax) - pbar) <= 1 else None
+
+
+def hp_findings(samples) -> list:
+    """PV du Pokémon du joueur qui remontent pendant un combat sans rien qui puisse les rendre (objet, Repos,
+    Soin, Vol-Vie, Vampigraine…) : le jeu ne fait jamais ça. Comparé seulement entre deux lectures sûres (deux
+    fois le même nombre, d'accord avec la barre de PV), pour le même Pokémon (surnom, espèce, PV max), à moins de
+    10 s d'écart, et seulement si chaque texte lu entre les deux est connu et sans soin."""
+    from . import gen1 as g
+    from .nicknames import norm
+    F = []
+    last = {}            # (surnom, espèce, PV max) -> (t, PV)
+    prev_hp, prev_key = None, None
+    texts_since = {}     # clé -> "neutre" / "soin" / "inconnu"
+    prev_text = None
+    for s in samples or []:
+        l1, l2 = (s.l1 or "").strip(), (s.l2 or "").strip()
+        both = f"{l1} {l2}"
+        if (l1, l2) != prev_text and sum(c.isalpha() for c in both) >= 4:
+            prev_text = (l1, l2)
+            if l1.startswith("Wild ") or "to fight" in l2 or "sauvage" in l2 or "se battre" in l2:
+                last.clear()
+                texts_since.clear()
+            if l2.startswith("used ") or l2.startswith("lance "):
+                from .battle_check import match_move
+                mv = match_move(l2.split(" ", 1)[1].rstrip("!."))
+                enemy = l1.startswith("Enemy") or l1.endswith(" ennemi")
+                kind = "soin" if (not mv or (not enemy and g.data()["moves"][mv]["effect"] in _HEAL_EFFECTS)) \
+                    else "neutre"
+                if not mv and not enemy:
+                    kind = "soin"                      # objet utilisé (« RED used POTION! »)
+            elif _HEALING.search(both):
+                kind = "soin"
+            elif _NEUTRAL.search(both):
+                kind = "neutre"
+            else:
+                kind = "inconnu"
+            if kind != "neutre":
+                for k in texts_since:
+                    texts_since[k] = kind
+        hp = _verified_hp(s)
+        sp = getattr(s, "p_species", None)
+        hud = getattr(s, "hud", None)
+        if hp is None or not sp or not hud:
+            prev_hp = None
+            continue
+        key = (norm(hud), sp, s.p_max)
+        stable = prev_hp == hp and prev_key == key
+        prev_hp, prev_key = hp, key
+        if not stable:
+            continue
+        if key in last:
+            t0, h0 = last[key]
+            if hp > h0 and s.t - t0 < 10 and texts_since.get(key) == "neutre":
+                F.append(Finding("écran", "hp_rollback", 2, "PV qui remontent sans soin",
+                                 f"« {key[0]} » ({g.sp_name(sp)}) passe de {h0} à {hp} PV sur {key[2]} entre "
+                                 f"{fmt_time(t0)} et {fmt_time(s.t)}, en plein combat, sans objet, ni Repos, ni "
+                                 "attaque qui soigne lus entre les deux. Le jeu ne rend jamais de PV ainsi : une "
+                                 "sauvegarde a pu être rechargée (savestate) à cet endroit, ou deux essais montés.",
+                                 t0, s.t))
+        if key not in last or last[key][1] != hp:
+            last[key] = (s.t, hp)
+            texts_since[key] = "neutre"
+    return F
+
+
+# ---------------------------------------------------------------- argent
+_PRIZE_EN = re.compile(r"got ¥\s*(\d{1,6})")                      # « RED got ¥1234 » / « for winning! »
+_PRIZE_FR = re.compile(r"^(\d{1,6})\s*¥!$")                        # « RED gagne » / « 1234¥! »
+_SELL_EN = re.compile(r"¥\s*(\d{1,6}) for that")                   # « I can pay you » / « ¥1234 for that. »
+_SELL_FR = re.compile(r"^(\d{1,6})\s*¥\.$")                        # « J'en donne » / « 1234¥. »
+_PAYDAY = re.compile(r"^¥\s*(\d{1,6})!$")                          # « RED picked up » / « ¥123! »
+
+
+def money_findings(samples) -> list:
+    """L'argent affiché (magasin, carte dresseur) ne peut jamais dépasser l'argent d'avant + ce qui a été gagné
+    entre-temps (gains de fin de combat, ventes, Jackpot). Les achats ne font que baisser : ils n'ont pas besoin
+    d'être lus. Une paire de lectures n'est comparée que si chaque combat de dresseur entre les deux a son gain lu
+    et qu'aucun K.O. complet (argent divisé par deux) n'a eu lieu."""
+    F = []
+    last = None               # (t, argent)
+    gained, unsure = 0, False
+    pending_fight = False
+    prev_m, prev_text = None, None
+    flagged = 0
+    for s in samples or []:
+        l1, l2 = (s.l1 or "").strip(), (s.l2 or "").strip()
+        if (l1, l2) != prev_text:
+            prev_text = (l1, l2)
+            if "to fight" in l2 or "se battre" in l2:
+                if pending_fight:
+                    unsure = True         # le combat d'avant n'a pas de gain lu (perdu, ou texte raté)
+                pending_fight = True
+            m = _PRIZE_EN.search(l1) or (_PRIZE_FR.match(l2) if l1.endswith(" gagne") else None)
+            if m:
+                gained += int(m.group(1))
+                pending_fight = False
+            m = (_SELL_EN.search(l2) if l1.startswith("I can pay") else None) or \
+                (_SELL_FR.match(l2) if l1.startswith("J'en donne") else None)
+            if m:
+                gained += int(m.group(1))
+            m = _PAYDAY.match(l2) if ("picked up" in l1 or "ramasse" in l1) else None
+            if m:
+                gained += int(m.group(1))
+            if "blacked" in l1 + l2 or "hors-jeu" in l1 + l2 or "useable" in l2 or "n'a plus" in l1:
+                unsure = True
+        mo = getattr(s, "money", None)
+        stable = mo is not None and mo == prev_m
+        prev_m = mo
+        if not stable:
+            continue
+        if last is not None and last[1] != mo:
+            t0, m0 = last
+            if not unsure and not pending_fight and mo > m0 + gained and flagged < 3:
+                F.append(Finding("écran", "money_rollback", 2, "Argent sorti de nulle part",
+                                 f"¥{m0} à {fmt_time(t0)}, puis ¥{mo} à {fmt_time(s.t)} : ¥{mo - m0 - gained} de plus que "
+                                 f"ce qui a été gagné entre les deux (¥{gained} de combats, ventes et Jackpot lus). "
+                                 "Les achats ne font que baisser l'argent : une sauvegarde a pu être rechargée, ou "
+                                 "deux essais montés ensemble.", t0, s.t))
+                flagged += 1
+        if last is None or last[1] != mo:
+            last = (s.t, mo)
+            gained, unsure = 0, False
+            pending_fight = False
+    return F
