@@ -65,6 +65,13 @@ ouvre sa page : écran-titre façon Game Boy, frise minute par minute, moments �
 vidéo), chance par tranche de 5 minutes, courbes des critiques, DV, progression des records du runner, journal
 de lecture. Graphiques en SVG. Présentation neutre : pas de note de suspicion.
 
+Le site existe en français et en anglais : le français à la racine, l'anglais dans `site/en/`, avec un bouton
+« Français / English » en haut de l'accueil et de chaque page (qui ouvre la même page dans l'autre langue). Au
+premier passage, l'accueil suit la langue du navigateur ; ensuite, le choix du visiteur est retenu. Les constats
+de l'analyse, écrits en français, sont traduits à l'affichage (`pokecheck/i18n.py`), y compris pour les runs
+analysées avec une ancienne version : pas besoin de refaire les analyses, un `--site` suffit. Les comptes rendus
+et le tableau récapitulatif anglais sont dans `site/en/downloads/`.
+
 Comptez environ 25 à 40 minutes d'analyse par run d'1 h 45 sur un processeur récent.
 
 ### Cadrage automatique

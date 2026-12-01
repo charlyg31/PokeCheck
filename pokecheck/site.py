@@ -6,6 +6,9 @@ Accueil : un onglet par catégorie, classement trié par temps (top 100), clic s
 Page d'une run : écran-titre façon Game Boy, frise de la run, chance, critiques, DV, records du runner,
 points à vérifier avec lien vers le moment de la vidéo. Graphiques en SVG (palette de l'écran LCD).
 Présentation neutre : pas de note de suspicion, seulement des moments à regarder.
+
+Deux langues : le site français à la racine, le même en anglais dans en/ (bouton de langue sur l'accueil).
+Les textes de l'analyse sont traduits par i18n.en().
 """
 from __future__ import annotations
 
@@ -22,12 +25,18 @@ from datetime import date, datetime
 from .core.download import is_blocked
 from . import __version__
 from .core.models import fmt_time
-from .exports import CSV_NAME, DIR as DL_DIR, ZIP_NAME, human_size, write_exports
+from .exports import dl_dir, csv_name, zip_name, human_size, write_exports, DIR as DL_DIR_FR
+from .i18n import lang, set_lang, t, tx
 
 L0, L1, L2, L3 = "#9bbc0f", "#8bac0f", "#306230", "#0f380f"     # les 4 verts de l'écran
 MAG, AMB = "#9b2257", "#b8720f"                                  # bouton A/B, remarque
-LEVELS = {3: ("À regarder de près", "l3"), 2: ("À vérifier", "l2"), 1: ("Remarque", "l1"), 0: ("Info", "l0")}
 E = html.escape
+LANG_KEY = "pokecheck-lang"
+
+
+def _level(sev):
+    return {3: (t("À regarder de près", "Look closely"), "l3"), 2: (t("À vérifier", "To check"), "l2"),
+            1: (t("Remarque", "Note"), "l1"), 0: ("Info", "l0")}[sev]
 
 CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Pixelify+Sans:wght@400;600&display=swap');
@@ -41,7 +50,14 @@ a{color:var(--l2);text-underline-offset:3px}a:hover{color:var(--l3)}
 .px{font-family:'Pixelify Sans',monospace;letter-spacing:.02em}
 .wrap{max-width:1120px;margin:0 auto;padding:0 20px}
 .top{padding:28px 0 18px}
-.top .brand{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.top .brand{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.langs{margin-left:auto;display:inline-flex;gap:2px;background:var(--shell2);border-radius:999px;padding:3px;
+ box-shadow:inset 0 -3px 0 rgba(0,0,0,.12)}
+.langs a{font:600 14px 'Atkinson Hyperlegible',sans-serif;color:var(--ink);text-decoration:none;padding:6px 14px;border-radius:999px}
+.langs a[aria-current]{background:var(--bezel);color:#fff}
+.langs a:not([aria-current]):hover{background:#e6e4dd}
+.langs a:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+.pagebar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:22px 0 8px}.pagebar .back{margin:0}
 .top h1{font:600 40px/1 'Pixelify Sans',monospace;margin:0;color:var(--l3)}
 .top p{margin:6px 0 0;color:var(--mut);max-width:62ch}
 .stripe{height:6px;background:linear-gradient(var(--mag) 0 2px,transparent 2px 4px,#3b4a8c 4px 6px);margin:0 0 22px;border-radius:3px;opacity:.85}
@@ -128,7 +144,7 @@ img.cadrage{display:block;width:100%;max-width:960px;height:auto;border:2px soli
 .dl a:hover,.dl button:hover{background:var(--l2);color:var(--l0)}
 .dl a:focus-visible,.dl button:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
 .dl svg{flex:none}.dl small{font-weight:400;opacity:.8}
-@media print{.back,.dl,footer,.games,.pick,.search{display:none!important}body{background:#fff}
+@media print{.back,.dl,footer,.games,.pick,.search,.langs{display:none!important}body{background:#fff}
  details>div{display:block!important}}
 footer{color:var(--mut);font-size:13px;padding:30px 0 40px}
 @media (prefers-reduced-motion:no-preference){.lcd .big{animation:boot .9s steps(6) both}}
@@ -138,18 +154,69 @@ footer{color:var(--mut);font-size:13px;padding:30px 0 40px}
 DISCLAIMER = ("Analyse automatique : elle peut se tromper (lecture d'écran, vidéo compressée). Un point à vérifier "
               "n'est pas une accusation, c'est un moment de la vidéo à regarder. Toutes ces runs ont été validées "
               "par les modérateurs de speedrun.com, qui restent seuls juges.")
+DISCLAIMER_EN = ("Automatic analysis: it can be wrong (screen reading, compressed video). A point to check is not an "
+                 "accusation, it's a moment of the video worth watching. All these runs were verified by the "
+                 "speedrun.com moderators, who remain the only judges.")
+
+
+def disclaimer():
+    return t(DISCLAIMER, DISCLAIMER_EN)
 
 
 # --------------------------------------------------------------------------
 # petits outils
 # --------------------------------------------------------------------------
-def _page(title, body, depth=0):
+def _method_file():
+    return t("methode.html", "method.html")
+
+
+def _other(path):
+    """Même page dans l'autre langue, depuis la page `path` (chemin depuis la racine de sa langue)."""
+    depth = path.count("/")
+    if lang() == "fr":
+        return "../" * depth + "en/" + path.replace("methode.html", "method.html")
+    return "../" * (depth + 1) + path.replace("method.html", "methode.html")
+
+
+def _langs(path):
+    """Bouton de langue : la langue en cours est marquée, l'autre mène à la même page."""
+    other = E(_other(path))
+    fr_a = (f'<a lang="fr" hreflang="fr" href="{other}">Français</a>' if lang() == "en"
+            else '<a lang="fr" aria-current="true">Français</a>')
+    en_a = (f'<a lang="en" hreflang="en" href="{other}">English</a>' if lang() == "fr"
+            else '<a lang="en" aria-current="true">English</a>')
+    return f'<nav class="langs" aria-label="Langue / Language">{fr_a}{en_a}</nav>'
+
+
+LANG_JS = ("<script>document.querySelectorAll('.langs a[href]').forEach(function(a){a.onclick=function(e){"
+           f"try{{localStorage.setItem('{LANG_KEY}',a.lang)}}catch(x){{}}e.preventDefault();"
+           "location.href=a.getAttribute('href')+location.hash}})</script>")
+
+
+def _redirect_js():
+    """Accueil : suit le choix déjà fait, sinon la langue du navigateur (français ou anglais)."""
+    if lang() == "fr":
+        cond = (f"l==='en'||(!l&&!/^fr/i.test((navigator.languages&&navigator.languages[0])||navigator.language||'fr'))")
+        dest = "en/index.html"
+    else:
+        cond, dest = "l==='fr'", "../index.html"
+    return (f"<script>try{{var l=localStorage.getItem('{LANG_KEY}');if({cond})location.replace('{dest}'+location.hash)}}"
+            "catch(e){}</script>")
+
+
+def _page(title, body, depth=0, path="index.html", head=""):
+    """depth : profondeur de la page dans le site de sa langue ; path : son chemin depuis cette racine."""
     up = "../" * depth
-    return f"""<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">
+    root = "../" * (depth + (1 if lang() == "en" else 0))
+    when = datetime.now()
+    gen = t(f"Généré le {when:%d/%m/%Y à %H:%M} avec PokeCheck {__version__}.",
+            f"Generated on {when:%Y-%m-%d at %H:%M} with PokeCheck {__version__}.")
+    return f"""<!DOCTYPE html><html lang="{lang()}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{E(title)} | PokeCheck</title>
-<link rel="stylesheet" href="{up}style.css"></head><body><div class="wrap">{body}
-<footer>Généré le {datetime.now():%d/%m/%Y à %H:%M} avec PokeCheck {__version__}.
-<a href="{up}methode.html">Comment l'analyse fonctionne</a></footer></div></body></html>"""
+<link rel="alternate" hreflang="{'en' if lang() == 'fr' else 'fr'}" href="{E(_other(path))}">{head}
+<link rel="stylesheet" href="{root}style.css"></head><body><div class="wrap">{body}
+<footer>{gen} <a href="{up}{_method_file()}">{t("Comment l'analyse fonctionne", "How the analysis works")}</a>
+</footer></div>{LANG_JS}</body></html>"""
 
 
 DL_ICON = ('<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" shape-rendering="crispEdges">'
@@ -176,7 +243,8 @@ def _medal(rank):
     if rank not in (1, 2, 3):
         return f'<span class="px">{rank}</span>'
     col = {1: ("#e8b923", "#9a7410"), 2: ("#c9ccd3", "#7d818b"), 3: ("#d08a4e", "#8a5326")}[rank]
-    return (f'<svg width="34" height="34" viewBox="0 0 16 16" role="img" aria-label="{rank}e" shape-rendering="crispEdges">'
+    ordinal = t(f"{rank}e" if rank > 1 else "1er", f"{rank}{ {1: 'st', 2: 'nd', 3: 'rd'}[rank]}")
+    return (f'<svg width="34" height="34" viewBox="0 0 16 16" role="img" aria-label="{ordinal}" shape-rendering="crispEdges">'
             f'<rect x="4" y="1" width="8" height="1" fill="{col[1]}"/><rect x="2" y="2" width="12" height="12" rx="0" fill="{col[1]}"/>'
             f'<rect x="3" y="3" width="10" height="10" fill="{col[0]}"/><rect x="4" y="14" width="8" height="1" fill="{col[1]}"/>'
             f'<text x="8" y="11.2" text-anchor="middle" font-family="Pixelify Sans,monospace" font-size="8" '
@@ -213,11 +281,11 @@ def _ticks(duration, width, x0):
 def svg_barcode(duration, timeline, points, w=230, h=26):
     if not duration:
         return ""
-    parts = [f'<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="Frise de la run" '
+    parts = [f'<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{t("Frise de la run", "Run strip")}" '
              f'shape-rendering="crispEdges"><rect width="{w}" height="{h}" rx="4" fill="{L0}"/>']
-    for t, txt in timeline:
+    for tt, txt in timeline:
         if _event_kind(txt) in ("enc", "ko", "lvl"):
-            x = 3 + t / duration * (w - 6)
+            x = 3 + tt / duration * (w - 6)
             parts.append(f'<rect x="{x:.1f}" y="{h * .55:.1f}" width="1.4" height="{h * .3:.1f}" fill="{L2}"/>')
     for p in points:
         if p.get("time_s") is None:
@@ -231,29 +299,29 @@ def svg_barcode(duration, timeline, points, w=230, h=26):
 
 def svg_timeline(duration, timeline, points, video):
     W, x0, lane_h = 1000, 110, 26
-    lanes = [("enc", "Rencontres"), ("ko", "K.O."), ("lvl", "Niveaux"), ("atk", "Attaques"), ("igt", "IGT affiché"),
-             ("pts", "À vérifier")]
+    lanes = [("enc", t("Rencontres", "Encounters")), ("ko", t("K.O.", "KOs")), ("lvl", t("Niveaux", "Levels")),
+             ("atk", t("Attaques", "Attacks")), ("igt", t("IGT affiché", "IGT shown")), ("pts", t("À vérifier", "To check"))]
     H = 24 + lane_h * len(lanes) + 26
     width = W - x0 - 14
     X = lambda t: x0 + t / max(duration, 1) * width
-    o = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="Chronologie de la run" font-family="Atkinson Hyperlegible,sans-serif">']
+    o = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="{t("Chronologie de la run", "Run timeline")}" font-family="Atkinson Hyperlegible,sans-serif">']
     for i, (k, name) in enumerate(lanes):
         y = 20 + i * lane_h
         o.append(f'<rect x="{x0}" y="{y}" width="{width}" height="{lane_h - 6}" rx="3" fill="{L1}" opacity=".55"/>')
         o.append(f'<text x="{x0 - 10}" y="{y + 15}" text-anchor="end" font-size="13" fill="{L3}">{name}</text>')
-    for x, t in _ticks(duration, width, x0):
+    for x, tt in _ticks(duration, width, x0):
         o.append(f'<line x1="{x:.1f}" x2="{x:.1f}" y1="16" y2="{H - 22}" stroke="{L2}" stroke-width=".6" opacity=".45"/>')
         o.append(f'<text x="{x:.1f}" y="{H - 6}" text-anchor="middle" font-size="12" fill="{L2}" '
-                 f'font-family="Pixelify Sans,monospace">{int(t // 60)} min</text>')
+                 f'font-family="Pixelify Sans,monospace">{int(tt // 60)} min</text>')
     idx = {k: i for i, (k, _) in enumerate(lanes)}
-    for t, txt in timeline:
+    for tt, txt in timeline:
         k = _event_kind(txt)
         if k not in idx:
             continue
         y = 20 + idx[k] * lane_h + 4
         s = 7 if k != "atk" else 5
-        o.append(f'<rect x="{X(t) - s / 2:.1f}" y="{y + (12 - s) / 2:.1f}" width="{s}" height="{s}" fill="{L3}" '
-                 f'shape-rendering="crispEdges"><title>{fmt_time(t)} — {E(txt)}</title></rect>')
+        o.append(f'<rect x="{X(tt) - s / 2:.1f}" y="{y + (12 - s) / 2:.1f}" width="{s}" height="{s}" fill="{L3}" '
+                 f'shape-rendering="crispEdges"><title>{fmt_time(tt)} — {E(tx(txt))}</title></rect>')
     for p in points:
         if p.get("time_s") is None:
             continue
@@ -263,7 +331,7 @@ def svg_timeline(duration, timeline, points, video):
         o.append(f'<line x1="{x:.1f}" x2="{x:.1f}" y1="18" y2="{y}" stroke="{col}" stroke-width="1.5" opacity=".7"/>')
         o.append(f'<a href="{E(_video_url(video, p["time_s"]))}" target="_blank" rel="noopener">'
                  f'<path d="M{x:.1f} {y - 8} l8 8 l-8 8 l-8 -8z" fill="{col}"><title>{fmt_time(p["time_s"])} — '
-                 f'{E(p["title"])}</title></path></a>')
+                 f'{E(tx(p["title"]))}</title></path></a>')
     o.append("</svg>")
     return "".join(o)
 
@@ -276,21 +344,21 @@ def svg_luck(windows):
     m = max(2.5, max(abs(z) for z in zs) * 1.15)
     mid = H / 2
     bw = (W - x0 - pad) / len(windows)
-    o = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="Chance par tranche de 5 minutes" font-family="Pixelify Sans,monospace">']
+    o = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="{t("Chance par tranche de 5 minutes", "Luck per 5-minute slice")}" font-family="Pixelify Sans,monospace">']
     for z in (-2, 0, 2):
         y = mid - z / m * (mid - 22)
         o.append(f'<line x1="{x0}" x2="{W - pad}" y1="{y:.1f}" y2="{y:.1f}" stroke="{L2}" '
                  f'stroke-width="{1.4 if z == 0 else .7}" stroke-dasharray="{"" if z == 0 else "4 4"}"/>')
         o.append(f'<text x="{x0 - 8}" y="{y + 4:.1f}" text-anchor="end" font-size="12" fill="{L2}">{z:+d}</text>')
-    o.append(f'<text x="{x0 + 6}" y="16" font-size="13" fill="{L3}">plus chanceux</text>'
-             f'<text x="{x0 + 6}" y="{H - 6}" font-size="13" fill="{L3}">moins chanceux</text>')
+    o.append(f'<text x="{x0 + 6}" y="16" font-size="13" fill="{L3}">{t("plus chanceux", "luckier")}</text>'
+             f'<text x="{x0 + 6}" y="{H - 6}" font-size="13" fill="{L3}">{t("moins chanceux", "unluckier")}</text>')
     for i, (a, b, z, n) in enumerate(windows):
         h = abs(z) / m * (mid - 22)
         x = x0 + i * bw + bw * .15
         y = mid - h if z >= 0 else mid
         col = L3 if z >= 0 else AMB
         o.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw * .7:.1f}" height="{max(h, 1):.1f}" fill="{col}" '
-                 f'shape-rendering="crispEdges"><title>{int(a // 60)}-{int(b // 60)} min : {z:+.2f} ({n} tirages)</title></rect>')
+                 f'shape-rendering="crispEdges"><title>{int(a // 60)}-{int(b // 60)} min{t(" :", ":")} {z:+.2f} ({n} {t("tirages", "draws")})</title></rect>')
     o.append("</svg>")
     return "".join(o)
 
@@ -301,49 +369,50 @@ def svg_crits(crits, side, title):
     o = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="{E(title)}" font-family="Atkinson Hyperlegible,sans-serif">',
          f'<text x="{x0}" y="18" font-size="15" font-weight="700" fill="{L3}">{E(title)}</text>']
     if not cs:
-        o.append(f'<text x="{W / 2}" y="{H / 2}" text-anchor="middle" fill="{L2}">Aucun coup lu</text></svg>')
+        o.append(f'<text x="{W / 2}" y="{H / 2}" text-anchor="middle" fill="{L2}">{t("Aucun coup lu", "No hit read")}</text></svg>')
         return "".join(o)
     tmax = max(c[0] for c in cs) or 1
     exp = var = 0.0
     obs = 0
     pts = []
-    for t, _s, p, crit, _l in cs:
+    for tt, _s, p, crit, _l in cs:
         exp += p
         var += p * (1 - p)
         obs += 1 if crit else 0
-        pts.append((t, exp, math.sqrt(var), obs))
+        pts.append((tt, exp, math.sqrt(var), obs))
     ymax = max(max(p[3] for p in pts), max(p[1] + 2 * p[2] for p in pts)) * 1.08 or 1
     X = lambda t: x0 + t / tmax * (W - x0 - pad)
     Y = lambda v: H - y0 - v / ymax * (H - y0 - 50)
-    up = " ".join(f"{X(t):.1f},{Y(e + 2 * s):.1f}" for t, e, s, _o in pts)
-    dn = " ".join(f"{X(t):.1f},{Y(max(0, e - 2 * s)):.1f}" for t, e, s, _o in reversed(pts))
+    up = " ".join(f"{X(tt):.1f},{Y(e + 2 * s):.1f}" for tt, e, s, _o in pts)
+    dn = " ".join(f"{X(tt):.1f},{Y(max(0, e - 2 * s)):.1f}" for tt, e, s, _o in reversed(pts))
     o.append(f'<polygon points="{up} {dn}" fill="{L1}" opacity=".8"/>')
-    o.append(f'<polyline points="{" ".join(f"{X(t):.1f},{Y(e):.1f}" for t, e, _s, _o in pts)}" fill="none" '
+    o.append(f'<polyline points="{" ".join(f"{X(tt):.1f},{Y(e):.1f}" for tt, e, _s, _o in pts)}" fill="none" '
              f'stroke="{L2}" stroke-width="2" stroke-dasharray="6 5"/>')
     step = []
     prev = (X(0), Y(0))
-    for t, _e, _s, ob in pts:
-        step += [f"{X(t):.1f},{prev[1]:.1f}", f"{X(t):.1f},{Y(ob):.1f}"]
-        prev = (X(t), Y(ob))
+    for tt, _e, _s, ob in pts:
+        step += [f"{X(tt):.1f},{prev[1]:.1f}", f"{X(tt):.1f},{Y(ob):.1f}"]
+        prev = (X(tt), Y(ob))
     col = L3 if side == "player" else MAG
     o.append(f'<polyline points="{X(0):.1f},{Y(0):.1f} {" ".join(step)}" fill="none" stroke="{col}" stroke-width="3"/>')
     for k in range(0, int(ymax) + 1, max(1, int(ymax // 5) or 1)):
         o.append(f'<text x="{x0 - 8}" y="{Y(k) + 4:.1f}" text-anchor="end" font-size="12" fill="{L2}" '
                  f'font-family="Pixelify Sans,monospace">{k}</text>')
-    for x, t in _ticks(tmax, W - x0 - pad, x0):
+    for x, tt in _ticks(tmax, W - x0 - pad, x0):
         o.append(f'<text x="{x:.1f}" y="{H - 8}" text-anchor="middle" font-size="12" fill="{L2}" '
-                 f'font-family="Pixelify Sans,monospace">{int(t // 60)} min</text>')
+                 f'font-family="Pixelify Sans,monospace">{int(tt // 60)} min</text>')
     e, s, ob = pts[-1][1], pts[-1][2], pts[-1][3]
-    o.append(f'<text x="{x0}" y="36" font-size="13" fill="{L2}">obtenu {ob}, attendu {e:.1f} ± {2 * s:.1f}</text>')
+    o.append(f'<text x="{x0}" y="36" font-size="13" fill="{L2}">{t("obtenu", "got")} {ob}, {t("attendu", "expected")} {e:.1f} ± {2 * s:.1f}</text>')
     o.append("</svg>")
     return "".join(o)
 
 
 def svg_dv(per_stat):
-    names = [("hp", "PV"), ("atk", "Attaque"), ("def", "Défense"), ("spd", "Vitesse"), ("spc", "Spécial")]
+    names = [("hp", t("PV", "HP")), ("atk", t("Attaque", "Attack")), ("def", t("Défense", "Defense")),
+             ("spd", t("Vitesse", "Speed")), ("spc", t("Spécial", "Special"))]
     cell, x0 = 26, 92
     W, H = x0 + 16 * cell + 10, 26 + len(names) * (cell + 6)
-    o = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="DV possibles" shape-rendering="crispEdges" '
+    o = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="{t("DV possibles", "Possible DVs")}" shape-rendering="crispEdges" '
          f'font-family="Atkinson Hyperlegible,sans-serif">']
     for v in range(16):
         o.append(f'<text x="{x0 + v * cell + cell / 2}" y="14" text-anchor="middle" font-size="11" fill="{L2}" '
@@ -366,6 +435,10 @@ def _d(s):
         return None
 
 
+def _date(d):
+    return f"{d:%d/%m/%Y}" if lang() == "fr" else f"{d:%Y-%m-%d}"
+
+
 def svg_pbs(group, highlight_time=None):
     runs = [(_d(d), t) for d, t, st in group.get("runs", []) if _d(d) and t and st != "rejected"]
     pbs = [(_d(d), t) for d, t in group.get("pbs", []) if _d(d) and t]
@@ -375,36 +448,36 @@ def svg_pbs(group, highlight_time=None):
     d0 = min(d for d, _ in runs + pbs)
     d1 = max(max(d for d, _ in runs + pbs), date.today())
     span = max((d1 - d0).days, 1)
-    ts = [t for _, t in runs + pbs] + ([group["wr"]] if group.get("wr") else [])
+    ts = [v for _, v in runs + pbs] + ([group["wr"]] if group.get("wr") else [])
     lo, hi = min(ts), max(ts)
     rngt = max(hi - lo, 30)
     lo -= rngt * .08
     hi += rngt * .08
     X = lambda d: x0 + (d - d0).days / span * (W - x0 - pad)
     Y = lambda t: 18 + (t - lo) / (hi - lo) * (H - 50)
-    o = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="Records personnels" font-family="Pixelify Sans,monospace">']
+    o = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="{t("Records personnels", "Personal bests")}" font-family="Pixelify Sans,monospace">']
     for k in range(5):
-        t = lo + (hi - lo) * k / 4
-        o.append(f'<line x1="{x0}" x2="{W - pad}" y1="{Y(t):.1f}" y2="{Y(t):.1f}" stroke="{L2}" stroke-width=".5" opacity=".5"/>'
-                 f'<text x="{x0 - 8}" y="{Y(t) + 4:.1f}" text-anchor="end" font-size="12" fill="{L2}">{fmt_time(t)[:-3]}</text>')
+        v = lo + (hi - lo) * k / 4
+        o.append(f'<line x1="{x0}" x2="{W - pad}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="{L2}" stroke-width=".5" opacity=".5"/>'
+                 f'<text x="{x0 - 8}" y="{Y(v) + 4:.1f}" text-anchor="end" font-size="12" fill="{L2}">{fmt_time(v)[:-3]}</text>')
     if group.get("wr"):
         o.append(f'<line x1="{x0}" x2="{W - pad}" y1="{Y(group["wr"]):.1f}" y2="{Y(group["wr"]):.1f}" stroke="{MAG}" '
                  f'stroke-dasharray="5 4"/><text x="{W - pad}" y="{Y(group["wr"]) - 6:.1f}" text-anchor="end" '
-                 f'font-size="12" fill="{MAG}">record du monde</text>')
-    for d, t in runs:
-        o.append(f'<rect x="{X(d) - 3:.1f}" y="{Y(t) - 3:.1f}" width="6" height="6" fill="{L2}" opacity=".6"><title>'
-                 f'{d:%d/%m/%Y} : {fmt_time(t)}</title></rect>')
+                 f'font-size="12" fill="{MAG}">{t("record du monde", "world record")}</text>')
+    for d, v in runs:
+        o.append(f'<rect x="{X(d) - 3:.1f}" y="{Y(v) - 3:.1f}" width="6" height="6" fill="{L2}" opacity=".6"><title>'
+                 f'{_date(d)}{t(" :", ":")} {fmt_time(v)}</title></rect>')
     path = []
-    for i, (d, t) in enumerate(pbs):
+    for i, (d, v) in enumerate(pbs):
         if i:
             path.append(f"{X(d):.1f},{Y(pbs[i - 1][1]):.1f}")
-        path.append(f"{X(d):.1f},{Y(t):.1f}")
+        path.append(f"{X(d):.1f},{Y(v):.1f}")
     path.append(f"{X(d1):.1f},{Y(pbs[-1][1]):.1f}")
     o.append(f'<polyline points="{" ".join(path)}" fill="none" stroke="{L3}" stroke-width="3"/>')
-    for d, t in pbs:
-        big = highlight_time and abs(t - highlight_time) < 0.5
-        o.append(f'<rect x="{X(d) - (6 if big else 4):.1f}" y="{Y(t) - (6 if big else 4):.1f}" width="{12 if big else 8}" '
-                 f'height="{12 if big else 8}" fill="{MAG if big else L3}"><title>Record le {d:%d/%m/%Y} : {fmt_time(t)}</title></rect>')
+    for d, v in pbs:
+        big = highlight_time and abs(v - highlight_time) < 0.5
+        o.append(f'<rect x="{X(d) - (6 if big else 4):.1f}" y="{Y(v) - (6 if big else 4):.1f}" width="{12 if big else 8}" '
+                 f'height="{12 if big else 8}" fill="{MAG if big else L3}"><title>{t("Record le", "Record on")} {_date(d)}{t(" :", ":")} {fmt_time(v)}</title></rect>')
     o.append(f'<text x="{x0}" y="{H - 8}" font-size="12" fill="{L2}">{d0:%m/%Y}</text>'
              f'<text x="{W - pad}" y="{H - 8}" text-anchor="end" font-size="12" fill="{L2}">{d1:%m/%Y}</text></svg>')
     return "".join(o)
@@ -418,6 +491,7 @@ def _slug(s):
 
 
 def build_site(folder: str = "pokecheck_resultats", top: int = 100):
+    """Site français à la racine de DOSSIER/site, le même en anglais dans DOSSIER/site/en."""
     out = os.path.join(folder, "site")
     os.makedirs(os.path.join(out, "runs"), exist_ok=True)
     with open(os.path.join(out, "style.css"), "w", encoding="utf-8") as f:
@@ -435,14 +509,40 @@ def build_site(folder: str = "pokecheck_resultats", top: int = 100):
             continue
     known = {r["id"] for r in runs}
     runs += [d["run"] for rid, d in results.items() if rid not in known]
-    for rid, res in results.items():
-        with open(os.path.join(out, "runs", f"{rid}.html"), "w", encoding="utf-8") as f:
-            f.write(_run_page(res, os.path.join(out, "runs", "img")))
-    exp = write_exports(out, runs, results, DISCLAIMER)
-    downloads = (f'<div class="dl"><a href="{DL_DIR}/{ZIP_NAME}" download>{DL_ICON}Tous les comptes rendus '
+    img_dir = os.path.join(out, "runs", "img")
+    try:
+        for lg in ("fr", "en"):
+            set_lang(lg)
+            base = out if lg == "fr" else os.path.join(out, "en")
+            os.makedirs(os.path.join(base, "runs"), exist_ok=True)
+            for rid, res in results.items():
+                with open(os.path.join(base, "runs", f"{rid}.html"), "w", encoding="utf-8") as f:
+                    f.write(_run_page(res, img_dir, write_images=(lg == "fr")))
+            exp = write_exports(base, runs, results, disclaimer())
+            with open(os.path.join(base, "index.html"), "w", encoding="utf-8") as f:
+                f.write(_index_page(runs, results, exp, top))
+            with open(os.path.join(base, _method_file()), "w", encoding="utf-8") as f:
+                f.write(_page(t("Comment l'analyse fonctionne", "How the analysis works"),
+                              f'<div class="pagebar"><a class="back" href="index.html">'
+                              f'{t("Retour aux classements", "Back to the leaderboards")}</a>'
+                              f'{_langs(_method_file())}</div>' + t(METHOD, METHOD_EN), path=_method_file()))
+    finally:
+        set_lang("fr")
+    print(f"Site généré : {os.path.abspath(os.path.join(out, 'index.html'))} (anglais : en/index.html)")
+    return out
+
+
+GAMES = {"Rouge / Bleu": "Red / Blue", "Jaune": "Yellow", "Extensions Rouge / Bleu": "Red / Blue Extensions",
+         "Extensions Jaune": "Yellow Extensions"}
+
+
+def _index_page(runs, results, exp, top):
+    dl = dl_dir()
+    downloads = (f'<div class="dl"><a href="{dl}/{zip_name()}" download>{DL_ICON}'
+                 f'{t("Tous les comptes rendus", "All reports")} '
                  f'<small>.zip, {exp["n"]} run{"s" if exp["n"] > 1 else ""}, {human_size(exp["zip"])}</small></a>'
-                 f'<a href="{DL_DIR}/{CSV_NAME}" download>{DL_ICON}Tableau récapitulatif <small>.csv, Excel</small></a>'
-                 f'</div>') if results else ""
+                 f'<a href="{dl}/{csv_name()}" download>{DL_ICON}{t("Tableau récapitulatif", "Summary table")} '
+                 f'<small>.csv, Excel</small></a></div>') if results else ""
 
     boards = defaultdict(list)
     for r in runs:
@@ -458,11 +558,13 @@ def build_site(folder: str = "pokecheck_resultats", top: int = 100):
     def label_of(r):
         return r.get("category", "?") + (f" ({r['subcategory']})" if r.get("subcategory") else "")
 
+    def game_label(gname):
+        return t(gname, GAMES.get(gname, gname))
+
     games = defaultdict(list)
     for b, rs in boards.items():
         games[game_of(rs[0])].append(b)
-    game_order = sorted(games, key=lambda g: (["Rouge / Bleu", "Jaune", "Extensions Rouge / Bleu",
-                                               "Extensions Jaune"] + [g]).index(g))
+    game_order = sorted(games, key=lambda g: (list(GAMES) + [g]).index(g))
 
     def analyzed(b):
         return sum(1 for r in boards[b] if r["id"] in results)
@@ -477,8 +579,7 @@ def build_site(folder: str = "pokecheck_resultats", top: int = 100):
     for gi, gname in enumerate(game_order):
         gid = "g-" + _slug(gname)
         bl = sorted(games[gname], key=board_key)
-        n_an = sum(analyzed(b) for b in bl)
-        tabs.append(f'<button role="tab" aria-selected="{str(gi == 0).lower()}" data-g="{gid}">{E(gname)}'
+        tabs.append(f'<button role="tab" aria-selected="{str(gi == 0).lower()}" data-g="{gid}">{E(game_label(gname))}'
                     f'<small>{len(bl)}</small></button>')
         opts = []
         for b in bl:
@@ -486,9 +587,11 @@ def build_site(folder: str = "pokecheck_resultats", top: int = 100):
             first_board = first_board or sid
             n = analyzed(b)
             opts.append(f'<option value="{sid}">{E(label_of(boards[b][0]))} '
-                        f'({n} analysée{"s" if n > 1 else ""} sur {len(boards[b])})</option>')
+                        + t(f'({n} analysée{"s" if n > 1 else ""} sur {len(boards[b])})',
+                            f'({n} of {len(boards[b])} analyzed)') + '</option>')
         picks.append(f'<div class="pick" data-g="{gid}" {"hidden" if gi else ""}>'
-                     f'<label for="sel-{gid}">Catégorie</label><select id="sel-{gid}">{"".join(opts)}</select></div>')
+                     f'<label for="sel-{gid}">{t("Catégorie", "Category")}</label><select id="sel-{gid}">'
+                     f'{"".join(opts)}</select></div>')
         for b in bl:
             sid = "b-" + _slug(b)
             rows = []
@@ -496,22 +599,28 @@ def build_site(folder: str = "pokecheck_resultats", top: int = 100):
                 res = results.get(r["id"])
                 a = (res or {}).get("analysis") or {}
                 if res is None:
-                    status, bar = '<span class="chip wait">En attente</span>', ""
+                    status, bar = f'<span class="chip wait">{t("En attente", "Waiting")}</span>', ""
                 elif is_blocked(res):
-                    status, bar = '<span class="chip wait" title="YouTube a refusé le téléchargement depuis le serveur">Bloqué par YouTube</span>', ""
+                    status, bar = (f'<span class="chip wait" title="{t("YouTube a refusé le téléchargement depuis le serveur", "YouTube refused the download from the server")}">'
+                                   f'{t("Bloqué par YouTube", "Blocked by YouTube")}</span>'), ""
                 elif res.get("status") != "ok":
                     err = (res.get("error") or "").lower()
                     gone = any(k in err for k in ("does not exist", "unavailable", "private", "removed", "404"))
-                    status = '<span class="chip wait">Vidéo supprimée</span>' if gone else \
-                        '<span class="chip wait">Vidéo illisible</span>'
+                    status = (f'<span class="chip wait">{t("Vidéo supprimée", "Video removed")}</span>' if gone else
+                              f'<span class="chip wait">{t("Vidéo illisible", "Unreadable video")}</span>')
                     bar = ""
                 else:
                     pts = _points(res)
                     n2 = sum(1 for p in pts if p["severity"] >= 2)
                     partial = (a.get("screen_status") or {}).get("ok") is False
-                    status = (f'<span class="chip a">{n2} moment{"s" if n2 > 1 else ""} à voir</span>' if n2
-                              else ('<span class="chip wait" title="L\'écran du jeu n\'a pas pu être lu">Analyse partielle</span>'
-                                    if partial else '<span class="chip ok">Rien à signaler</span>'))
+                    if n2:
+                        pl = "s" if n2 > 1 else ""
+                        status = f'<span class="chip a">{n2} moment{pl} {t("à voir", "to watch")}</span>'
+                    elif partial:
+                        status = (f'<span class="chip wait" title="{t("L&#39;écran du jeu n&#39;a pas pu être lu", "The game screen could not be read")}">'
+                                  f'{t("Analyse partielle", "Partial analysis")}</span>')
+                    else:
+                        status = f'<span class="chip ok">{t("Rien à signaler", "Nothing to report")}</span>'
                     bar = svg_barcode(a.get("duration"), a.get("timeline") or [], pts)
                 href = f'runs/{r["id"]}.html' if res else (r.get("weblink") or "#")
                 rows.append(f'<tr data-href="{E(href)}" data-q="{E(" ".join(r["players"]).lower())}">'
@@ -520,18 +629,26 @@ def build_site(folder: str = "pokecheck_resultats", top: int = 100):
                             f'<td class="time">{fmt_time(r["time"])[:-3]}</td><td class="date">{E(r.get("date") or "")}</td>'
                             f'<td class="bar">{bar}</td><td class="status">{status}</td></tr>')
             secs.append(f'<section id="{sid}" data-g="{gid}" {"" if sid == first_board else "hidden"}>'
-                        f'<h2 class="boardtitle">{E(gname)} : {E(label_of(boards[b][0]))}</h2>'
+                        f'<h2 class="boardtitle">{E(game_label(gname))}{t(" :", ":")} {E(label_of(boards[b][0]))}</h2>'
                         f'<table class="lb"><thead><tr>'
-                        f'<th>Rang</th><th>Runner</th><th>Temps</th><th>Date</th><th>La run en un coup d\'œil</th>'
-                        f'<th>Analyse</th></tr></thead><tbody>{"".join(rows)}</tbody></table></section>')
+                        f'<th>{t("Rang", "Rank")}</th><th>Runner</th><th>{t("Temps", "Time")}</th><th>Date</th>'
+                        f'<th>{t("La run en un coup d&#39;œil", "The run at a glance")}</th>'
+                        f'<th>{t("Analyse", "Analysis")}</th></tr></thead><tbody>{"".join(rows)}</tbody></table></section>')
     n_ok = sum(1 for d in results.values() if d.get("status") == "ok")
-    body = f"""<div class="top"><div class="brand"><h1>PokeCheck</h1></div>
-<p>Les speedruns Pokémon Rouge, Bleu et Jaune de speedrun.com, analysées image par image : vidéo, écran du jeu,
-combats et RNG. {n_ok} run{"s" if n_ok > 1 else ""} analysée{"s" if n_ok > 1 else ""}.</p></div><div class="stripe"></div>
-<nav class="games" role="tablist" aria-label="Jeu">{"".join(tabs)}</nav>{"".join(picks)}
-{downloads}<input class="search" type="search" placeholder="Chercher un runner" aria-label="Chercher un runner" oninput="q(this.value)">
-{"".join(secs)}<p class="note">{DISCLAIMER} Dans la frise, chaque trait vert est une rencontre, un K.O. ou un level up ;
-chaque trait magenta, un moment à regarder.</p>
+    intro = t(f"Les speedruns Pokémon Rouge, Bleu et Jaune de speedrun.com, analysées image par image : vidéo, écran du "
+              f"jeu, combats et RNG. {n_ok} run{'s' if n_ok > 1 else ''} analysée{'s' if n_ok > 1 else ''}.",
+              f"Pokémon Red, Blue and Yellow speedruns from speedrun.com, analyzed frame by frame: video, game "
+              f"screen, battles and RNG. {n_ok} run{'s' if n_ok > 1 else ''} analyzed.")
+    legend = t("Dans la frise, chaque trait vert est une rencontre, un K.O. ou un level up ; chaque trait magenta, un "
+               "moment à regarder.",
+               "In the strip, each green line is an encounter, a KO or a level up; each magenta line, a moment to "
+               "watch.")
+    search = t("Chercher un runner", "Search for a runner")
+    body = f"""<div class="top"><div class="brand"><h1>PokeCheck</h1>{_langs("index.html")}</div>
+<p>{intro}</p></div><div class="stripe"></div>
+<nav class="games" role="tablist" aria-label="{t("Jeu", "Game")}">{"".join(tabs)}</nav>{"".join(picks)}
+{downloads}<input class="search" type="search" placeholder="{search}" aria-label="{search}" oninput="q(this.value)">
+{"".join(secs)}<p class="note">{disclaimer()} {legend}</p>
 <script>
 function showBoard(id){{var sec=document.getElementById(id);if(!sec)return;var g=sec.dataset.g;
 document.querySelectorAll('.games button').forEach(function(x){{x.setAttribute('aria-selected',x.dataset.g===g)}});
@@ -545,16 +662,10 @@ if(location.hash.length>1)showBoard(location.hash.slice(1));
 document.querySelectorAll('tr[data-href]').forEach(function(tr){{tr.onclick=function(e){{if(e.target.tagName!=='A')location=tr.dataset.href}}}});
 function q(v){{v=v.toLowerCase();document.querySelectorAll('tr[data-q]').forEach(function(tr){{tr.style.display=tr.dataset.q.indexOf(v)>=0?'':'none'}})}}
 </script>"""
-    with open(os.path.join(out, "index.html"), "w", encoding="utf-8") as f:
-        f.write(_page("Classements", body))
-    with open(os.path.join(out, "methode.html"), "w", encoding="utf-8") as f:
-        f.write(_page("Comment l'analyse fonctionne", '<a class="back" href="index.html">Retour aux classements</a>'
-                      + METHOD))
-    print(f"Site généré : {os.path.abspath(os.path.join(out, 'index.html'))}")
-    return out
+    return _page(t("Classements", "Leaderboards"), body, head=_redirect_js())
 
 
-def _evidence_html(res, p, img_dir):
+def _evidence_html(res, p, img_dir, img_href="img/", write_images=True):
     """Captures avant / après d'un moment, écrites en fichiers à côté de la page."""
     if not img_dir or p.get("time_s") is None:
         return ""
@@ -563,136 +674,181 @@ def _evidence_html(res, p, img_dir):
     if not ev:
         return ""
     import base64
-    os.makedirs(img_dir, exist_ok=True)
     figs = []
     for j, b64 in enumerate(ev.get("images") or []):
         name = f'{res["run"]["id"]}_{int(round(ev["t"] * 100))}_{j}.jpg'
-        try:
-            with open(os.path.join(img_dir, name), "wb") as fh:
-                fh.write(base64.b64decode(b64))
-        except Exception:
-            continue
-        cap = "juste avant" if j == 0 else "juste après"
-        figs.append(f'<figure><a href="img/{name}" target="_blank" rel="noopener"><img src="img/{name}" '
-                    f'alt="Écran {cap} ({fmt_time(p["time_s"])[:-3]})" loading="lazy"></a><figcaption>{cap}</figcaption></figure>')
+        if write_images:
+            os.makedirs(img_dir, exist_ok=True)
+            try:
+                with open(os.path.join(img_dir, name), "wb") as fh:
+                    fh.write(base64.b64decode(b64))
+            except Exception:
+                continue
+        cap = t("juste avant", "just before") if j == 0 else t("juste après", "just after")
+        figs.append(f'<figure><a href="{img_href}{name}" target="_blank" rel="noopener"><img src="{img_href}{name}" '
+                    f'alt="{t("Écran", "Screen")} {cap} ({fmt_time(p["time_s"])[:-3]})" loading="lazy"></a>'
+                    f'<figcaption>{cap}</figcaption></figure>')
     return f'<div class="ev">{"".join(figs)}</div>' if figs else ""
 
 
-def _run_page(res, img_dir=None):
+def _run_page(res, img_dir=None, write_images=True):
     r = res["run"]
     a = res.get("analysis") or {}
     video = r.get("video") or ""
     who = ", ".join(r["players"])
+    rid = E(r["id"])
+    path = f"runs/{r['id']}.html"
+    img_href = "img/" if lang() == "fr" else "../../runs/img/"
+    json_href = f"../{DL_DIR_FR}/{rid}.json" if lang() == "fr" else f"../../{DL_DIR_FR}/{rid}.json"
     pts = sorted(_points(res), key=lambda x: (x.get("time_s") is None, x.get("time_s") or 0))
     n2 = sum(1 for p in pts if p["severity"] >= 2)
     timeline = a.get("timeline") or []
     findings = a.get("findings", [])
     n_checks = len([f for f in findings if f.get("severity", 0) == 0]) + sum(
-        1 for _, t in timeline if _event_kind(t) in ("enc", "atk", "igt", "lvl"))
-    hero = f"""<a class="back" href="../index.html">Retour aux classements</a>
-<div class="console"><div class="bezel"><div class="hdr"><span class="led"></span><i></i><span>Analyse PokeCheck</span></div>
+        1 for _, x in timeline if _event_kind(x) in ("enc", "atk", "igt", "lvl"))
+    hero = f"""<div class="pagebar"><a class="back" href="../index.html">{t("Retour aux classements", "Back to the leaderboards")}</a>
+{_langs(path)}</div>
+<div class="console"><div class="bezel"><div class="hdr"><span class="led"></span><i></i><span>{t("Analyse PokeCheck", "PokeCheck analysis")}</span></div>
 <div class="lcd"><div class="who">{E(who)}</div><div class="big">{fmt_time(r["time"])[:-3]}</div>
-<div class="meta"><span>Rang <b>{r.get("rank", "?")}</b></span><span>{E(r["board"])}</span>
+<div class="meta"><span>{t("Rang", "Rank")} <b>{r.get("rank", "?")}</b></span><span>{E(r["board"])}</span>
 <span>{E(r.get("date") or "")}</span></div></div></div>
-<div class="ab" aria-hidden="true"><div><b>{n2}</b><span>à voir</span></div><div><b>{n_checks}</b><span>vérifiés</span></div></div></div>
-<p class="note"><a href="{E(video)}" target="_blank" rel="noopener">Voir la vidéo</a> ou
-<a href="{E(r.get("weblink") or "#")}" target="_blank" rel="noopener">la run sur speedrun.com</a>.</p>
-<div class="dl"><a href="../{DL_DIR}/{E(r["id"])}.txt" download>{DL_ICON}Compte rendu <small>.txt</small></a>
-<a href="../{DL_DIR}/{E(r["id"])}.json" download>{DL_ICON}Données complètes <small>.json</small></a>
+<div class="ab" aria-hidden="true"><div><b>{n2}</b><span>{t("à voir", "to watch")}</span></div><div><b>{n_checks}</b><span>{t("vérifiés", "checked")}</span></div></div></div>
+<p class="note"><a href="{E(video)}" target="_blank" rel="noopener">{t("Voir la vidéo", "Watch the video")}</a> {t("ou", "or")}
+<a href="{E(r.get("weblink") or "#")}" target="_blank" rel="noopener">{t("la run sur speedrun.com", "the run on speedrun.com")}</a>.</p>
+<div class="dl"><a href="../{dl_dir()}/{rid}.txt" download>{DL_ICON}{t("Compte rendu", "Report")} <small>.txt</small></a>
+<a href="{json_href}" download>{DL_ICON}{t("Données complètes", "Full data")} <small>.json</small></a>
 <button type="button" onclick="document.querySelectorAll('details').forEach(function(d){{d.open=true}});window.print()">
-{DL_ICON}Enregistrer en PDF</button></div>
-<div class="warn">{DISCLAIMER}</div>"""
+{DL_ICON}{t("Enregistrer en PDF", "Save as PDF")}</button></div>
+<div class="warn">{disclaimer()}</div>"""
+    title = f"{who} {fmt_time(r['time'])[:-3]}"
     if res.get("status") != "ok":
-        return _page(f"{who} {fmt_time(r['time'])}", hero + f'<section class="blk"><h2>Vidéo illisible</h2>'
-                     f'<p class="sub">{E(res.get("error", ""))}</p></section>', 1)
+        return _page(title, hero + f'<section class="blk"><h2>{t("Vidéo illisible", "Unreadable video")}</h2>'
+                     f'<p class="sub">{E(tx(res.get("error", "")))}</p></section>', 1, path)
     body = [hero]
     dur = a.get("duration") or 0
     ss = a.get("screen_status") or {}
     if ss.get("ok") is False:
-        body.append(f'<div class="warn"><b>Analyse partielle.</b> L\'écran du jeu n\'a pas pu être lu : '
-                    f'{E(ss.get("reason", ""))}. Seules la vidéo (coupures, overlay, passages copiés) et l\'historique '
-                    f'du runner ont été analysés.</div>')
+        body.append(t(f'<div class="warn"><b>Analyse partielle.</b> L\'écran du jeu n\'a pas pu être lu : '
+                      f'{E(ss.get("reason", ""))}. Seules la vidéo (coupures, overlay, passages copiés) et l\'historique '
+                      f'du runner ont été analysés.</div>',
+                      f'<div class="warn"><b>Partial analysis.</b> The game screen could not be read: '
+                      f'{E(tx(ss.get("reason", "")))}. Only the video (cuts, overlay, copied passages) and the runner\'s '
+                      f'history were analyzed.</div>'))
     prev = a.get("framing_preview")
     if prev and img_dir:
         import base64
-        os.makedirs(img_dir, exist_ok=True)
         name = f'{r["id"]}_cadrage.jpg'
         try:
-            with open(os.path.join(img_dir, name), "wb") as fh:
-                fh.write(base64.b64decode(prev))
+            if write_images:
+                os.makedirs(img_dir, exist_ok=True)
+                with open(os.path.join(img_dir, name), "wb") as fh:
+                    fh.write(base64.b64decode(prev))
             g = a.get("regions", {}).get("game")
-            zone = ", ".join(str(int(round(v))) for v in g) if g else "aucune"
-            fix = (f'<p class="sub">Si le cadre vert n\'entoure pas l\'écran du jeu, ajoute dans <code>zones.json</code> '
-                   f'(dossier des résultats) la ligne <code>"{E(r["id"])}": [x, y, largeur, hauteur]</code> en pixels de la '
-                   f'vidéo, d\'après les graduations (à peu près suffit, la zone est recalée toute seule), puis relance '
-                   f'le batch : cette run sera refaite.</p>')
-            body.append(f'<section class="blk"><details{" open" if ss.get("ok") is False else ""}><summary>Cadrage utilisé '
-                        f'(zone {zone})</summary>{fix}<a href="img/{name}" target="_blank" rel="noopener">'
-                        f'<img class="cadrage" src="img/{name}" alt="Images de la vidéo avec la zone de jeu en vert" '
+            zone = ", ".join(str(int(round(v))) for v in g) if g else t("aucune", "none")
+            fix = t(f'<p class="sub">Si le cadre vert n\'entoure pas l\'écran du jeu, ajoute dans <code>zones.json</code> '
+                    f'(dossier des résultats) la ligne <code>"{rid}": [x, y, largeur, hauteur]</code> en pixels de la '
+                    f'vidéo, d\'après les graduations (à peu près suffit, la zone est recalée toute seule), puis relance '
+                    f'le batch : cette run sera refaite.</p>',
+                    f'<p class="sub">If the green frame doesn\'t surround the game screen, add the line '
+                    f'<code>"{rid}": [x, y, width, height]</code> to <code>zones.json</code> (results folder), in video '
+                    f'pixels from the scale marks (roughly is enough, the area is refined automatically), then run the '
+                    f'batch again: this run will be redone.</p>')
+            body.append(f'<section class="blk"><details{" open" if ss.get("ok") is False else ""}><summary>'
+                        f'{t("Cadrage utilisé", "Framing used")} ({t("zone", "area")} {zone})</summary>{fix}'
+                        f'<a href="{img_href}{name}" target="_blank" rel="noopener">'
+                        f'<img class="cadrage" src="{img_href}{name}" alt="{t("Images de la vidéo avec la zone de jeu en vert", "Video frames with the game area in green")}" '
                         f'loading="lazy"></a></details></section>')
         except Exception:
             pass
-    body.append(f'<section class="blk"><h2>La run, minute par minute</h2><p class="sub">Tout ce que PokeCheck a lu à '
-                f'l\'écran. Survole un carré pour le détail ; clique un losange pour ouvrir la vidéo à ce moment.</p>'
+    body.append(f'<section class="blk"><h2>{t("La run, minute par minute", "The run, minute by minute")}</h2>'
+                f'<p class="sub">{t("Tout ce que PokeCheck a lu à l&#39;écran. Survole un carré pour le détail ; clique un losange pour ouvrir la vidéo à ce moment.", "Everything PokeCheck read on screen. Hover a square for details; click a diamond to open the video at that moment.")}</p>'
                 f'<div class="panel wide">{svg_timeline(dur, timeline, pts, video)}</div></section>')
+    h_watch = t("Moments à regarder", "Moments to watch")
     if pts:
         items = "".join(
             f'<li><div class="t">{_tlink(video, p.get("time_s"))}</div>'
-            f'<div><h3><span class="tag {LEVELS[p["severity"]][1]}">{LEVELS[p["severity"]][0]}</span>{E(p["title"])}</h3>'
-            f'<p>{E(p["detail"])}</p>{_evidence_html(res, p, img_dir)}</div></li>' for p in pts)
-        body.append(f'<section class="blk"><h2>Moments à regarder</h2><p class="sub">Classés dans l\'ordre de la vidéo.</p>'
+            f'<div><h3><span class="tag {_level(p["severity"])[1]}">{_level(p["severity"])[0]}</span>{E(tx(p["title"]))}</h3>'
+            f'<p>{E(tx(p["detail"]))}</p>{_evidence_html(res, p, img_dir, img_href, write_images)}</div></li>' for p in pts)
+        body.append(f'<section class="blk"><h2>{h_watch}</h2><p class="sub">'
+                    f'{t("Classés dans l&#39;ordre de la vidéo.", "In video order.")}</p>'
                     f'<ul class="pts">{items}</ul></section>')
     else:
-        body.append('<section class="blk"><h2>Moments à regarder</h2><p class="sub">Aucun : l\'analyse automatique '
-                    'n\'a rien relevé dans cette run.</p></section>')
+        body.append(f'<section class="blk"><h2>{h_watch}</h2><p class="sub">'
+                    f'{t("Aucun : l&#39;analyse automatique n&#39;a rien relevé dans cette run.", "None: the automatic analysis found nothing in this run.")}'
+                    f'</p></section>')
     # vérifications
-    cnt = lambda k: sum(1 for _, t in timeline if _event_kind(t) == k)
+    cnt = lambda k: sum(1 for _, x in timeline if _event_kind(x) == k)
     dmg = next((f for f in findings if f["kind"] == "auto_damage_summary"), None)
     dmg_n = re.match(r"(\d+)", dmg["detail"]).group(1) if dmg else "0"
     rngs = a.get("rng") or {}
     luck = rngs.get("luck_z")
-    cards = [(cnt("enc"), "rencontres comparées aux tables du jeu"), (dmg_n, "coups dont les dégâts ont été recalculés"),
-             (cnt("lvl"), "relevés de stats (level up, résumé)"), (cnt("igt"), "IGT comparés à la durée de la vidéo"),
-             (f"{luck:+.1f}" if luck is not None else "—", "indice de chance (0 = moyenne)")]
+    cards = [(cnt("enc"), t("rencontres comparées aux tables du jeu", "encounters compared with the game's tables")),
+             (dmg_n, t("coups dont les dégâts ont été recalculés", "hits whose damage was recomputed")),
+             (cnt("lvl"), t("relevés de stats (level up, résumé)", "stat readings (level up, summary)")),
+             (cnt("igt"), t("IGT comparés à la durée de la vidéo", "IGTs compared with the video length")),
+             (f"{luck:+.1f}" if luck is not None else "—", t("indice de chance (0 = moyenne)", "luck index (0 = average)"))]
     q = a.get("screen_quality") or {}
     if q.get("score") is not None:
-        cards.insert(0, (f"{q['score']}", f"fiabilité de la lecture de l'écran sur 100 ({q.get('level', '')})"))
-    body.append('<section class="blk"><h2>Ce qui a été vérifié</h2><div class="checks">' +
-                "".join(f"<div><b>{v}</b><span>{E(t)}</span></div>" for v, t in cards) + '</div></section>')
+        lvl = q.get("level", "")
+        cards.insert(0, (f"{q['score']}", t(f"fiabilité de la lecture de l'écran sur 100 ({lvl})",
+                                            f"reliability of the screen reading out of 100 "
+                                            f"({ {'bonne': 'good', 'moyenne': 'fair', 'faible': 'poor'}.get(lvl, lvl)})")))
+    body.append(f'<section class="blk"><h2>{t("Ce qui a été vérifié", "What was checked")}</h2><div class="checks">' +
+                "".join(f"<div><b>{v}</b><span>{E(x)}</span></div>" for v, x in cards) + '</div></section>')
     if rngs.get("windows"):
-        body.append(f'<section class="blk"><h2>La chance au fil de la run</h2><p class="sub">Par tranche de 5 minutes : '
-                    f'critiques, précision et jets de dégâts comparés aux probabilités du jeu. Une run normale alterne '
-                    f'des tranches chanceuses et malchanceuses.</p><div class="panel wide">{svg_luck(rngs["windows"])}</div></section>')
+        body.append(f'<section class="blk"><h2>{t("La chance au fil de la run", "Luck through the run")}</h2><p class="sub">'
+                    + t("Par tranche de 5 minutes : critiques, précision et jets de dégâts comparés aux probabilités du "
+                        "jeu. Une run normale alterne des tranches chanceuses et malchanceuses.",
+                        "Per 5-minute slice: crits, accuracy and damage rolls compared with the game's probabilities. "
+                        "A normal run alternates lucky and unlucky slices.")
+                    + f'</p><div class="panel wide">{svg_luck(rngs["windows"])}</div></section>')
     crits = a.get("crits") or []
     if crits:
-        body.append(f'<section class="blk"><h2>Coups critiques</h2><p class="sub">Trait plein : critiques obtenus. '
-                    f'Pointillés : attendus d\'après la probabilité de chaque coup. Zone claire : marge normale.</p>'
-                    f'<div class="two"><div class="panel">{svg_crits(crits, "player", "Pour le runner")}</div>'
-                    f'<div class="panel">{svg_crits(crits, "enemy", "Subis")}</div></div></section>')
+        body.append(f'<section class="blk"><h2>{t("Coups critiques", "Critical hits")}</h2><p class="sub">'
+                    + t("Trait plein : critiques obtenus. Pointillés : attendus d'après la probabilité de chaque coup. "
+                        "Zone claire : marge normale.",
+                        "Solid line: crits obtained. Dotted: expected from each hit's probability. Light area: "
+                        "normal range.")
+                    + f'</p><div class="two"><div class="panel">{svg_crits(crits, "player", t("Pour le runner", "For the runner"))}</div>'
+                    f'<div class="panel">{svg_crits(crits, "enemy", t("Subis", "Taken"))}</div></div></section>')
     for nick, dv in (a.get("dv") or {}).items():
         if dv.get("possible"):
-            body.append(f'<section class="blk"><h2>DV de {E(nick)}</h2><p class="sub">Valeurs possibles d\'après les stats '
-                        f'lues à l\'écran ({dv.get("n")} combinaison{"s" if dv.get("n", 0) > 1 else ""}).</p>'
-                        f'<div class="panel dv">{svg_dv(dv["per_stat"])}</div></section>')
+            n = dv.get("n", 0)
+            body.append(f'<section class="blk"><h2>{t("DV de", "DVs of")} {E(nick)}</h2><p class="sub">'
+                        + t(f"Valeurs possibles d'après les stats lues à l'écran ({n} combinaison{'s' if n > 1 else ''}).",
+                            f"Possible values from the stats read on screen ({n} combination{'s' if n > 1 else ''}).")
+                        + f'</p><div class="panel dv">{svg_dv(dv["per_stat"])}</div></section>')
     for name, groups in (res.get("history_groups") or {}).items():
         g = next((x for x in groups if x["label"] == r["board"]), None)
         if g and g.get("pbs"):
-            body.append(f'<section class="blk"><h2>Records de {E(name)}</h2><p class="sub">Dans cette catégorie. Le grand '
-                        f'carré magenta est la run analysée ici ; les petits carrés, ses autres runs.</p>'
-                        f'<div class="panel wide">{svg_pbs(g, r["time"])}</div></section>')
+            body.append(f'<section class="blk"><h2>{t("Records de", "Records of")} {E(name)}</h2><p class="sub">'
+                        + t("Dans cette catégorie. Le grand carré magenta est la run analysée ici ; les petits carrés, "
+                            "ses autres runs.",
+                            "In this category. The big magenta square is the run analyzed here; the small squares, "
+                            "their other runs.")
+                        + f'</p><div class="panel wide">{svg_pbs(g, r["time"])}</div></section>')
     hist_pts = [f for fs in (res.get("history") or {}).values() for f in fs if f.get("severity", 0) >= 1]
     if hist_pts:
-        body.append('<section class="blk"><h2>Historique sur speedrun.com</h2><ul class="pts">' + "".join(
-            f'<li><div class="t">—</div><div><h3><span class="tag {LEVELS[f["severity"]][1]}">{LEVELS[f["severity"]][0]}'
-            f'</span>{E(f["title"])}</h3><p>{E(f["detail"])}</p></div></li>' for f in hist_pts) + '</ul></section>')
+        body.append(f'<section class="blk"><h2>{t("Historique sur speedrun.com", "History on speedrun.com")}</h2>'
+                    '<ul class="pts">' + "".join(
+                        f'<li><div class="t">—</div><div><h3><span class="tag {_level(f["severity"])[1]}">'
+                        f'{_level(f["severity"])[0]}</span>{E(tx(f["title"]))}</h3><p>{E(tx(f["detail"]))}</p></div></li>'
+                        for f in hist_pts) + '</ul></section>')
     if timeline:
-        body.append('<section class="blk"><h2>Journal de lecture</h2><details><summary>Afficher les '
-                    f'{len(timeline)} éléments lus à l\'écran</summary><div class="log">' + "".join(
-                        f'<div><a class="px" href="{E(_video_url(video, t))}" target="_blank" rel="noopener">'
-                        f'{fmt_time(t)[:-3]}</a>{E(txt)}</div>' for t, txt in timeline) + '</div></details></section>')
-    body.append(f'<p class="note">Vidéo de {fmt_time(dur)[:-3]} à {a.get("fps", 0):.0f} images/s, analysée le '
-                f'{E(res.get("analyzed_at", ""))[:10]} avec PokeCheck {E(res.get("pokecheck_version", ""))}.</p>')
-    return _page(f"{who} {fmt_time(r['time'])[:-3]}", "".join(body), 1)
+        body.append(f'<section class="blk"><h2>{t("Journal de lecture", "Reading log")}</h2><details><summary>'
+                    + t(f"Afficher les {len(timeline)} éléments lus à l'écran",
+                        f"Show the {len(timeline)} items read on screen")
+                    + '</summary><div class="log">' + "".join(
+                        f'<div><a class="px" href="{E(_video_url(video, tt))}" target="_blank" rel="noopener">'
+                        f'{fmt_time(tt)[:-3]}</a>{E(tx(txt))}</div>' for tt, txt in timeline) + '</div></details></section>')
+    fps = f"{a.get('fps', 0):.0f}"
+    when = E(res.get("analyzed_at", ""))[:10]
+    ver = E(res.get("pokecheck_version", ""))
+    body.append('<p class="note">' + t(f"Vidéo de {fmt_time(dur)[:-3]} à {fps} images/s, analysée le {when} avec "
+                                       f"PokeCheck {ver}.",
+                                       f"{fmt_time(dur)[:-3]} video at {fps} fps, analyzed on {when} with "
+                                       f"PokeCheck {ver}.") + '</p>')
+    return _page(title, "".join(body), 1, path)
 
 
 METHOD = """<section class="blk"><h2>Comment l'analyse fonctionne</h2>
@@ -709,6 +865,19 @@ rencontre à l'autre, et la chance (critiques, précision, jets de dégâts) est
 <h3>Les limites</h3><p>Les vidéos YouTube et Twitch sont recompressées, la lecture d'écran peut se tromper sur une
 palette inhabituelle, et une run record est chanceuse par nature. Seuls les modérateurs de speedrun.com décident de
 la validité d'une run.</p></section>"""
+
+METHOD_EN = """<section class="blk"><h2>How the analysis works</h2>
+<p class="sub">For each run, PokeCheck downloads the video, analyzes it from start to finish, then deletes it.</p>
+<h3>The game screen</h3><p>The Game Boy screen is located from the text box at the start of the run, then read with
+the game's own font (pret/pokered and pokered-fr disassemblies): encounters, KOs, level ups, summaries, IGT, attacks,
+crits and HP.</p>
+<h3>The game's rules</h3><p>Every encounter must exist in the version played, every stat reading must match possible
+DVs, every hit must deal damage the game can produce, and the IGT must advance at the same pace as the video.</p>
+<h3>The RNG</h3><p>A wild Pokémon's DVs must be compatible with the game's RNG, the DSum is tracked from one encounter
+to the next, and luck (crits, accuracy, damage rolls) is compared with the probabilities.</p>
+<h3>The video</h3><p>Cuts, overlay shifts, frozen frames and copy-pasted passages.</p>
+<h3>The limits</h3><p>YouTube and Twitch videos are re-compressed, screen reading can be wrong on an unusual palette,
+and a record run is lucky by nature. Only the speedrun.com moderators decide whether a run is valid.</p></section>"""
 
 
 def main(argv=None):

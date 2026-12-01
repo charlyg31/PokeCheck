@@ -1,5 +1,6 @@
 """Comptes rendus téléchargeables depuis le site : un fichier texte par run, les données brutes,
-un tableau récapitulatif et une archive de toutes les runs."""
+un tableau récapitulatif et une archive de toutes les runs. En français dans telechargements/, en anglais dans
+en/downloads/ (les données brutes .json ne sont écrites qu'une fois, côté français)."""
 from __future__ import annotations
 
 import csv
@@ -10,12 +11,33 @@ import zipfile
 
 from .core.download import is_blocked
 from .core.models import fmt_time
+from .i18n import lang, t, tx
 
-LEVEL_TXT = {3: "À regarder de près", 2: "À vérifier", 1: "Remarque", 0: "Info"}
-STAT_TXT = {"hp": "PV", "atk": "Attaque", "def": "Défense", "spd": "Vitesse", "spc": "Spécial"}
 DIR = "telechargements"
 ZIP_NAME = "pokecheck_comptes_rendus.zip"
 CSV_NAME = "pokecheck_recapitulatif.csv"
+
+
+def dl_dir():
+    return t(DIR, "downloads")
+
+
+def zip_name():
+    return t(ZIP_NAME, "pokecheck_reports.zip")
+
+
+def csv_name():
+    return t(CSV_NAME, "pokecheck_summary.csv")
+
+
+def _level_txt(sev):
+    return {3: t("À regarder de près", "Look closely"), 2: t("À vérifier", "To check"), 1: t("Remarque", "Note"),
+            0: "Info"}.get(sev, "?")
+
+
+def _stat_txt(k):
+    return {"hp": t("PV", "HP"), "atk": t("Attaque", "Attack"), "def": t("Défense", "Defense"),
+            "spd": t("Vitesse", "Speed"), "spc": t("Spécial", "Special")}[k]
 
 
 def video_at(video: str, t) -> str:
@@ -30,21 +52,21 @@ def video_at(video: str, t) -> str:
 
 def status_of(res) -> str:
     if res is None:
-        return "En attente"
+        return t("En attente", "Waiting")
     if is_blocked(res):
-        return "Bloqué par YouTube"
+        return t("Bloqué par YouTube", "Blocked by YouTube")
     if res.get("status") != "ok":
         err = (res.get("error") or "").lower()
         if any(k in err for k in ("does not exist", "unavailable", "private", "removed", "404")):
-            return "Vidéo supprimée"
-        return "Vidéo illisible"
+            return t("Vidéo supprimée", "Video removed")
+        return t("Vidéo illisible", "Unreadable video")
     a = res.get("analysis") or {}
     n2 = sum(1 for f in a.get("findings", []) if f.get("severity", 0) >= 2)
     if n2:
-        return f"{n2} moment{'s' if n2 > 1 else ''} à voir"
+        return f"{n2} moment{'s' if n2 > 1 else ''} " + t("à voir", "to watch")
     if (a.get("screen_status") or {}).get("ok") is False:
-        return "Analyse partielle"
-    return "Rien à signaler"
+        return t("Analyse partielle", "Partial analysis")
+    return t("Rien à signaler", "Nothing to report")
 
 
 def _ranges(values) -> str:
@@ -61,98 +83,120 @@ def report_text(res: dict, disclaimer: str) -> str:
     video = r.get("video") or ""
     L = []
     add = L.append
-    add("COMPTE RENDU POKECHECK")
-    add("=" * 22)
+    head = t("COMPTE RENDU POKECHECK", "POKECHECK REPORT")
+    add(head)
+    add("=" * len(head))
     add("")
-    add(f"Runner      : {', '.join(r.get('players') or [])}")
-    add(f"Classement  : {r.get('board', '?')}")
-    add(f"Rang        : {r.get('rank', '?')}")
-    add(f"Temps       : {fmt_time(r.get('time') or 0)[:-3]}")
-    add(f"Date        : {r.get('date') or '?'}")
-    add(f"Run SRC     : {r.get('weblink') or '?'}")
-    add(f"Vidéo       : {video or '?'}")
-    add(f"Analysé le  : {(res.get('analyzed_at') or '?')[:10]} avec PokeCheck {res.get('pokecheck_version', '?')}")
-    add(f"Résultat    : {status_of(res)}")
+    rows = [(t("Runner", "Runner"), ", ".join(r.get("players") or [])), (t("Classement", "Leaderboard"), r.get("board", "?")),
+            (t("Rang", "Rank"), r.get("rank", "?")), (t("Temps", "Time"), fmt_time(r.get("time") or 0)[:-3]),
+            ("Date", r.get("date") or "?"), (t("Run SRC", "SRC run"), r.get("weblink") or "?"),
+            (t("Vidéo", "Video"), video or "?"),
+            (t("Analysé le", "Analyzed on"), f"{(res.get('analyzed_at') or '?')[:10]} "
+                                            f"{t('avec', 'with')} PokeCheck {res.get('pokecheck_version', '?')}"),
+            (t("Résultat", "Result"), status_of(res))]
+    w = max(len(k) for k, _ in rows) + 1
+    for k, v in rows:
+        add(f"{k.ljust(w)}: {v}")
     add("")
-    from . import __version__
+    from . import __version__, ANALYSIS_VERSION
+
+    def _vt(x):
+        try:
+            return tuple(int(p) for p in str(x).split(".")[:3])
+        except ValueError:
+            return (0,)
     v = res.get("pokecheck_version")
-    if v and v != __version__:
-        add(f"ATTENTION : analyse faite avec PokeCheck {v}, la version actuelle est {__version__}. Les versions "
-            "récentes corrigent des fausses alertes : refais l'analyse avant de tirer des conclusions.")
+    if v and _vt(v) < _vt(ANALYSIS_VERSION):
+        add(t(f"ATTENTION : analyse faite avec PokeCheck {v}, la version actuelle est {__version__}. Les versions "
+              "récentes corrigent des fausses alertes : refais l'analyse avant de tirer des conclusions.",
+              f"WARNING: analysis made with PokeCheck {v}, the current version is {__version__}. Recent versions fix "
+              "false alerts: redo the analysis before drawing conclusions."))
         add("")
     add(disclaimer)
     add("")
     if is_blocked(res):
-        add("YouTube a refusé le téléchargement depuis le serveur (« not a bot »). La vidéo n'y est pour rien ; "
-            "elle sera analysée à un prochain lancement.")
+        add(t("YouTube a refusé le téléchargement depuis le serveur (« not a bot »). La vidéo n'y est pour rien ; "
+              "elle sera analysée à un prochain lancement.",
+              "YouTube refused the download from the server (\"not a bot\"). The video isn't at fault; it will be "
+              "analyzed on a later launch."))
         return "\n".join(L) + "\n"
     if res.get("status") != "ok":
-        add("La vidéo n'a pas pu être analysée :")
-        add("  " + (res.get("error") or "raison inconnue").strip().splitlines()[-1])
+        add(t("La vidéo n'a pas pu être analysée :", "The video could not be analyzed:"))
+        add("  " + tx((res.get("error") or t("raison inconnue", "unknown reason")).strip().splitlines()[-1]))
         return "\n".join(L) + "\n"
     ss = a.get("screen_status") or {}
     if ss.get("ok") is False:
-        add("ANALYSE PARTIELLE : l'écran du jeu n'a pas pu être lu (" + (ss.get("reason") or "") + ").")
-        add("Seules la vidéo et l'historique du runner ont été analysés.")
+        add(t("ANALYSE PARTIELLE : l'écran du jeu n'a pas pu être lu (", "PARTIAL ANALYSIS: the game screen could not be read (")
+            + tx(ss.get("reason") or "") + ").")
+        add(t("Seules la vidéo et l'historique du runner ont été analysés.",
+              "Only the video and the runner's history were analyzed."))
         add("")
-    add(f"Vidéo : {fmt_time(a.get('duration') or 0)[:-3]} à {a.get('fps', 0):.0f} images/s.")
+    add(t(f"Vidéo : {fmt_time(a.get('duration') or 0)[:-3]} à {a.get('fps', 0):.0f} images/s.",
+          f"Video: {fmt_time(a.get('duration') or 0)[:-3]} at {a.get('fps', 0):.0f} fps."))
     q = a.get("screen_quality") or {}
     if q.get("score") is not None:
         from .core.reliability import describe
-        add("Fiabilité de la lecture de l'écran : " + describe(q) + ".")
+        add(t("Fiabilité de la lecture de l'écran : ", "Reliability of the screen reading: ")
+            + tx(describe(q) + ".").rstrip("."))
     add("")
 
     findings = a.get("findings", [])
     pts = sorted((f for f in findings if f.get("severity", 0) >= 1),
                  key=lambda f: (f.get("time_s") is None, f.get("time_s") or 0))
-    add(f"MOMENTS À REGARDER ({len(pts)})")
-    add("-" * 24)
+    h = t(f"MOMENTS À REGARDER ({len(pts)})", f"MOMENTS TO WATCH ({len(pts)})")
+    add(h)
+    add("-" * len(h))
     if not pts:
-        add("Aucun : l'analyse automatique n'a rien relevé.")
+        add(t("Aucun : l'analyse automatique n'a rien relevé.", "None: the automatic analysis found nothing."))
     for f in pts:
-        when = fmt_time(f["time_s"])[:-3] if f.get("time_s") is not None else "toute la run"
-        add(f"[{LEVEL_TXT.get(f['severity'], '?')}] {when} : {f['title']}")
-        add(f"    {f['detail']}")
+        when = fmt_time(f["time_s"])[:-3] if f.get("time_s") is not None else t("toute la run", "whole run")
+        add(f"[{_level_txt(f['severity'])}] {when}{t(' :', ':')} {tx(f['title'])}")
+        add(f"    {tx(f['detail'])}")
         if f.get("time_s") is not None and video:
-            add(f"    Vidéo à ce moment : {video_at(video, f['time_s'])}")
+            add(f"    {t('Vidéo à ce moment :', 'Video at this moment:')} {video_at(video, f['time_s'])}")
         add("")
     add("")
 
     rng = a.get("rng") or {}
-    add("CE QUI A ÉTÉ VÉRIFIÉ")
-    add("-" * 20)
+    h = t("CE QUI A ÉTÉ VÉRIFIÉ", "WHAT WAS CHECKED")
+    add(h)
+    add("-" * len(h))
     for f in findings:
         if f.get("severity", 0) == 0 and f.get("kind") not in ("freeze",):
-            add(f"- {f['title']} : {f['detail']}")
+            add(f"- {tx(f['title'])}{t(' :', ':')} {tx(f['detail'])}")
     if rng.get("luck_z") is not None:
-        add(f"- Indice de chance : {rng['luck_z']:+.2f} écart-type (0 = chance moyenne, + = chanceux).")
+        add(t(f"- Indice de chance : {rng['luck_z']:+.2f} écart-type (0 = chance moyenne, + = chanceux).",
+              f"- Luck index: {rng['luck_z']:+.2f} standard deviations (0 = average luck, + = lucky)."))
     add("")
 
     dvs = [(n, d) for n, d in (a.get("dv") or {}).items() if d.get("possible")]
     if dvs:
-        add("DV POSSIBLES (d'après les stats lues à l'écran)")
-        add("-" * 46)
+        h = t("DV POSSIBLES (d'après les stats lues à l'écran)", "POSSIBLE DVs (from the stats read on screen)")
+        add(h)
+        add("-" * len(h))
         for nick, d in dvs:
             ps = d.get("per_stat") or {}
-            add(f"- {nick} ({d.get('species', '?')}) : " + ", ".join(
-                f"{STAT_TXT[k]} {_ranges(ps.get(k))}" for k in ("hp", "atk", "def", "spd", "spc")) +
-                f" ({d.get('n', '?')} combinaison(s))")
+            add(f"- {nick} ({d.get('species', '?')}){t(' :', ':')} " + ", ".join(
+                f"{_stat_txt(k)} {_ranges(ps.get(k))}" for k in ("hp", "atk", "def", "spd", "spc")) +
+                f" ({d.get('n', '?')} {t('combinaison(s)', 'combination(s)')})")
         add("")
 
     hist = [(name, f) for name, fs in (res.get("history") or {}).items() for f in fs]
     if hist:
-        add("HISTORIQUE SUR SPEEDRUN.COM")
-        add("-" * 27)
+        h = t("HISTORIQUE SUR SPEEDRUN.COM", "HISTORY ON SPEEDRUN.COM")
+        add(h)
+        add("-" * len(h))
         for name, f in hist:
-            add(f"- [{LEVEL_TXT.get(f.get('severity', 0), '?')}] {name} : {f['title']}. {f['detail']}")
+            add(f"- [{_level_txt(f.get('severity', 0))}] {name}{t(' :', ':')} {tx(f['title'])}. {tx(f['detail'])}")
         add("")
 
     tl = a.get("timeline") or []
     if tl:
-        add(f"JOURNAL DE LECTURE ({len(tl)} éléments lus à l'écran)")
+        h = t(f"JOURNAL DE LECTURE ({len(tl)} éléments lus à l'écran)", f"READING LOG ({len(tl)} items read on screen)")
+        add(h)
         add("-" * 30)
-        for t, txt in tl:
-            add(f"{fmt_time(t)[:-3]}  {txt}")
+        for tt, txt in tl:
+            add(f"{fmt_time(tt)[:-3]}  {tx(txt)}")
     return "\n".join(L) + "\n"
 
 
@@ -174,6 +218,12 @@ def summary_rows(runs: list, results: dict) -> list:
             "analyse_le": ((res or {}).get("analyzed_at") or "")[:10],
             "run_src": r.get("weblink") or "", "video": r.get("video") or "",
             "compte_rendu": f"{r['id']}.txt" if res else ""})
+    if lang() == "en":
+        names = {"classement": "leaderboard", "rang": "rank", "temps": "time", "resultat": "result",
+                 "a_regarder_de_pres": "look_closely", "a_verifier": "to_check", "remarques": "notes",
+                 "indice_chance": "luck_index", "analyse_le": "analyzed_on", "run_src": "src_run",
+                 "compte_rendu": "report"}
+        rows = [{names.get(k, k): v for k, v in row.items()} for row in rows]
     return rows
 
 
@@ -187,8 +237,9 @@ def _csv_bytes(rows: list) -> bytes:
 
 
 def write_exports(site_dir: str, runs: list, results: dict, disclaimer: str) -> dict:
-    """Écrit site/telechargements/ : <id>.txt, <id>.json, le CSV et l'archive. Retourne les tailles."""
-    d = os.path.join(site_dir, DIR)
+    """Écrit <site>/telechargements/ (ou en/downloads/ en anglais) : <id>.txt, le CSV et l'archive, plus <id>.json
+    côté français. Retourne les tailles."""
+    d = os.path.join(site_dir, dl_dir())
     os.makedirs(d, exist_ok=True)
     texts = {}
     for rid, res in results.items():
@@ -196,28 +247,39 @@ def write_exports(site_dir: str, runs: list, results: dict, disclaimer: str) -> 
         texts[rid] = txt
         with open(os.path.join(d, f"{rid}.txt"), "w", encoding="utf-8") as f:
             f.write(txt)
-        with open(os.path.join(d, f"{rid}.json"), "w", encoding="utf-8") as f:
-            json.dump(res, f, ensure_ascii=False, indent=1)
+        if lang() == "fr":
+            with open(os.path.join(d, f"{rid}.json"), "w", encoding="utf-8") as f:
+                json.dump(res, f, ensure_ascii=False, indent=1)
     csv_data = _csv_bytes(summary_rows(runs, results))
-    with open(os.path.join(d, CSV_NAME), "wb") as f:
+    with open(os.path.join(d, csv_name()), "wb") as f:
         f.write(csv_data)
-    tmp = os.path.join(d, ZIP_NAME + ".tmp")
+    tmp = os.path.join(d, zip_name() + ".tmp")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("LISEZ-MOI.txt", "Comptes rendus PokeCheck\n\n" + disclaimer + "\n\n"
-                   f"{CSV_NAME} : une ligne par run (Excel, séparateur « ; »).\n"
-                   "comptes_rendus/<id>.txt : le compte rendu de chaque run.\n"
-                   "donnees/<id>.json : toutes les données de l'analyse.\n")
-        z.writestr(CSV_NAME, csv_data)
+        if lang() == "fr":
+            z.writestr("LISEZ-MOI.txt", "Comptes rendus PokeCheck\n\n" + disclaimer + "\n\n"
+                       f"{CSV_NAME} : une ligne par run (Excel, séparateur « ; »).\n"
+                       "comptes_rendus/<id>.txt : le compte rendu de chaque run.\n"
+                       "donnees/<id>.json : toutes les données de l'analyse.\n")
+        else:
+            z.writestr("README.txt", "PokeCheck reports\n\n" + disclaimer + "\n\n"
+                       f"{csv_name()}: one row per run (Excel, \";\" separator).\n"
+                       "reports/<id>.txt: the report of each run.\n"
+                       "The full analysis data (.json) is linked on each run page.\n")
+        z.writestr(csv_name(), csv_data)
         for rid, txt in texts.items():
-            z.writestr(f"comptes_rendus/{rid}.txt", txt)
-            z.write(os.path.join(d, f"{rid}.json"), f"donnees/{rid}.json")
-    os.replace(tmp, os.path.join(d, ZIP_NAME))
-    return {"zip": os.path.getsize(os.path.join(d, ZIP_NAME)), "n": len(results)}
+            z.writestr(f"{t('comptes_rendus', 'reports')}/{rid}.txt", txt)
+            if lang() == "fr":                  # données brutes : une seule archive (elles sont lourdes)
+                z.write(os.path.join(d, f"{rid}.json"), f"donnees/{rid}.json")
+    os.replace(tmp, os.path.join(d, zip_name()))
+    return {"zip": os.path.getsize(os.path.join(d, zip_name())), "n": len(results)}
 
 
 def human_size(n: int) -> str:
-    for unit in ("o", "Ko", "Mo", "Go"):
-        if n < 1024 or unit == "Go":
-            return f"{n:.0f} {unit}" if unit == "o" else f"{n:.1f} {unit}".replace(".", ",")
+    units = ("o", "Ko", "Mo", "Go") if lang() == "fr" else ("B", "KB", "MB", "GB")
+    for unit in units:
+        if n < 1024 or unit == units[-1]:
+            if unit == units[0]:
+                return f"{n:.0f} {unit}"
+            return f"{n:.1f} {unit}".replace(".", ",") if lang() == "fr" else f"{n:.1f} {unit}"
         n /= 1024
     return str(n)
