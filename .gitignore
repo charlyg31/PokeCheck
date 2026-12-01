@@ -3,10 +3,8 @@ __pycache__/
 .venv/
 venv/
 *.pokecheck.json
-tests/*.mp4
-tests/*.wav
-tests/*.png
-tests/report.html
 pokecheck_*/
 fake_audio.wav
-tests/framing/
+# kit de développement gardé hors du dépôt (tests automatiques, extraction des données)
+tests/
+tools/

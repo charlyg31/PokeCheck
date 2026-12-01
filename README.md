@@ -82,7 +82,7 @@ tuiles de la bordure font partie de l'alphabet du lecteur : la boîte doit tombe
 colonnes 0 et 19, ce qui écarte un cadre décalé d'une tuile entière. On garde la zone où la boîte est à sa place
 sur le plus d'images, puis celle où l'on lit le plus de lettres.
 
-Testé sur 9 vidéos difficiles (`tests/make_framing_cases.py`, `tests/test_framing.py`) : écran étiré en 16:9 et en
+Testé sur 9 vidéos difficiles : écran étiré en 16:9 et en
 4:3, palette verte d'émulateur avec overlays, Super Game Boy avec bordure, Jaune en couleur, petit écran (×1,5) en
 1080p, grand écran plein hauteur, 8 minutes d'attente avant la run, écran étiré au milieu d'overlays : les 9 sont
 cadrés à moins d'un demi-pixel Game Boy près.
@@ -335,21 +335,12 @@ Les zones et les points de contrôle sont enregistrés à côté de la vidéo (`
 
 ## Données
 
-Les polices viennent de pret/pokered (`gen1_font.png`) et einstein95/pokered-fr (`gen1_font_fr.png`). `pokecheck/data/gen1.json` est généré par
-`python tools/extract_pokered.py chemin/pokered chemin/pokeyellow chemin/pokered-fr`. Les sprites de dos
-(`gen1_back.png`, identiques dans Jaune) et les évolutions (`gen1_evos.json`) viennent de pret/pokered :
-`python tools/extract_sprites.py chemin/pokered` et `python tools/extract_evos.py chemin/pokered` ; l'expérience
-(`gen1_exp.json`) : `python tools/extract_exp.py chemin/pokered`.
+Les polices viennent de pret/pokered (`gen1_font.png`) et einstein95/pokered-fr (`gen1_font_fr.png`) ; les
+Pokémon, attaques, sprites de dos, évolutions et courbes d'expérience de `pokecheck/data` sont extraits de
+pret/pokered, pret/pokeyellow et einstein95/pokered-fr.
 
-## Tests
+## Développement
 
-`python3 tests/run_all.py` lance tout et affiche un tableau (`--rapide` : sans les vidéos, moins d'une minute).
-
-`python tests/make_fake_run.py tests/fake_run.mp4` génère une fausse run truquée
-(splice, overlay décalé, passage copié) ; `python tests/run_core.py` l'analyse,
-`python tests/test_ocr.py` teste la lecture du timer, `python tests/test_gen1.py` le moteur Gen 1,
-`python tests/make_gb_run.py [--fr]` + `python tests/test_screen.py` la lecture de l'écran du jeu,
-`python tests/test_dsum.py` et `python tests/test_dsum_video.py` le suivi du DSum (simulateur de `Random_`),
-`python tests/make_legit_hard.py` + `python tests/run_legit.py` l'absence de faux positifs,
-`python tests/test_wild_dvs.py` la corrélation des DV sauvages, `python tests/make_demo_site.py` génère un site de
-démonstration.
+Les tests automatiques et les scripts d'extraction des données ne sont pas dans ce dépôt : ils sont dans le kit
+de développement (`PokeCheck-dev.zip`), à décompresser dans ce dossier, à côté de `run.py`, puis
+`python tests/run_all.py --rapide` (sans vidéo) ou `python tests/run_all.py` (tout).
