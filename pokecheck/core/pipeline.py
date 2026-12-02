@@ -17,7 +17,7 @@ from .video import VideoAnalyzer, auto_detect_regions
 
 def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions] = None, timer_cp=None,
                  claimed: float = 0.0, audio: bool = True, screen: bool = True, reuse: bool = True,
-                 progress=None, nicknames: Optional[dict] = None) -> dict:
+                 progress=None, nicknames: Optional[dict] = None, auto_timer_on: bool = True) -> dict:
     """Retourne un dictionnaire JSON-sérialisable avec tout le résultat."""
     progress = progress or (lambda p, m: None)
     t0 = time.time()
@@ -46,6 +46,22 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
             regions.webcam = auto.webcam
         if not regions.overlays:
             regions.overlays = [o for o in auto.overlays if not _overlap(o, regions.game)]
+    # timer LiveSplit : trouvé seul s'il n'est pas donné, calibré là où il s'arrête (temps annoncé), puis lu
+    timer_auto, timer_reads, timer_note = None, [], ""
+    if not regions.timer and claimed and auto_timer_on:
+        try:
+            progress(0.05, "Recherche du timer…")
+            timer_auto = timer_ocr.find_timer(path, [r for r in (regions.game, regions.webcam) if r])
+            if timer_auto:
+                dur0 = timer_ocr._duration(path)
+                a = timer_ocr.stop_anchor(path, timer_auto, dur0, claimed)
+                if a:
+                    timer_reads, timer_note = timer_ocr.read_with_anchors(
+                        path, timer_auto, [a], progress=lambda p, m: progress(0.05, m))
+                if timer_reads:
+                    regions.timer = timer_auto          # sert aussi aux gels d'image (timer figé ou non)
+        except Exception as e:
+            timer_note = str(e)
     res = VideoAnalyzer(path, regions, audio).run(lambda p, m: progress(0.05 + 0.45 * p, m))
     if res.duration < 5 or len(res.times) < 50:
         raise RuntimeError(f"Vidéo illisible : seulement {len(res.times)} image(s) lue(s) "
@@ -67,6 +83,11 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
             findings += timer_ocr.analyze_readings(reads, claimed=claimed)
         except Exception as e:
             out["timer_error"] = str(e)
+    if timer_reads:
+        # timer trouvé seul : ses arrêts (avant le départ, après la fin) sont normaux ; c'est la lecture qui juge
+        findings = [f for f in findings if f.kind != "timer_still"]
+        findings += timer_ocr.analyze_readings(timer_reads, claimed=claimed)
+        out["timer"] = {"auto": True, "rect": list(timer_auto)}
     screen_ok = True
     if screen and regions.game:
         # plusieurs cadrages possibles : on garde celui où l'on lit vraiment du texte
@@ -111,6 +132,18 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
         # essais avant la run, resets, suite de la diffusion : seule la run est vérifiée à l'écran
         from .run_window import find_run_window, window_finding
         win = find_run_window(smp, res.duration, claimed)
+        if win and timer_auto and not timer_reads:
+            # pas d'arrêt du timer dans la vidéo : repère au début de la run (NOUVELLE PARTIE, discours du Prof. Chen)
+            from .run_window import BEFORE
+            intro = win.start + BEFORE
+            try:
+                timer_reads, timer_note = timer_ocr.read_with_anchors(
+                    path, timer_auto, [(intro + 30, 30 + BEFORE / 2, int(BEFORE / 2) + 3)])
+            except Exception as e:
+                timer_note = str(e)
+            if timer_reads:
+                findings += timer_ocr.analyze_readings(timer_reads, claimed=claimed)
+                out["timer"] = {"auto": True, "rect": list(timer_auto)}
         if win:
             smp = [x for x in smp if win.contains(x.t)]
             ev = [e for e in ev if win.contains(e.t)]
@@ -159,6 +192,8 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
     if win:
         outside_run(findings, win)
     video_edges(findings, res.duration)
+    if timer_note and not timer_reads and "timer" not in out:
+        out["timer"] = {"auto": False, "note": timer_note, "rect": list(timer_auto) if timer_auto else None}
     out["findings"] = [f.to_dict() for f in findings]
     out["score"], out["label"] = suspicion_score(findings)
     try:

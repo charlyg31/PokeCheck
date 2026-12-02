@@ -143,7 +143,8 @@ class TimerModel:
         return best, bc
 
 
-def calibrate(path: str, rect, cp_time: float, cp_value: float, seconds: float = 12.0, progress=None) -> TimerModel:
+def calibrate(path: str, rect, cp_time: float, cp_value: float, seconds: float = 12.0, progress=None,
+              offsets=(0,)) -> TimerModel:
     """Apprend les chiffres autour d'un point de contrôle.
 
     On essaie une fenêtre après, une avant et une centrée sur le point de contrôle, et on garde
@@ -178,9 +179,10 @@ def calibrate(path: str, rect, cp_time: float, cp_value: float, seconds: float =
         sub = [fr for fr in frames if lo <= fr[0] <= hi][::2]
         if len(sub) < fps:
             continue
-        r = _fit(sub, cp_time, cp_value, fps)
-        if r and (best is None or r[0] > best[0]):
-            best = r
+        for off in offsets:           # valeur seulement approchée : décalages d'une seconde essayés
+            r = _fit(sub, cp_time, cp_value + off, fps)
+            if r and (best is None or r[0] > best[0]):
+                best = r
     if best is None:
         raise RuntimeError("Impossible de faire correspondre les chiffres du timer avec la valeur donnée. "
                            "Vérifie la zone du timer et la valeur du point de contrôle.")
@@ -340,3 +342,247 @@ def analyze_readings(readings: list, every_s: float = 0.5, claimed: float = 0.0)
             F.append(Finding("timer", "ocr_claimed", 2, "Temps final différent du temps annoncé",
                              f"Le timer affiche {fmt_time(final)} à la fin, le temps annoncé est {fmt_time(claimed)}."))
     return F
+
+
+# --------------------------------------------------------------------------
+# Timer trouvé et calibré sans aide (batch)
+# --------------------------------------------------------------------------
+def _overlaps(a, b, margin=0):
+    return not (a[0] + a[2] + margin <= b[0] or b[0] + b[2] + margin <= a[0] or
+                a[1] + a[3] + margin <= b[1] or b[1] + b[3] + margin <= a[1])
+
+
+def _probe(cap, t: float, seconds: float, scale: float):
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+    frames = []
+    while len(frames) < seconds * fps:
+        ok, f = cap.read()
+        if not ok:
+            break
+        f = fix_frame(f)
+        if f is None:
+            continue
+        g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
+        frames.append(cv2.resize(g, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA))
+    return frames, fps
+
+
+def _candidates(frames, fps, exclude):
+    """Timers possibles dans un morceau de vidéo : chiffres qui changent à chaque image (centièmes, dixièmes)
+    avec, juste à gauche, un chiffre qui change une fois par seconde. Retourne [(x, y, w, h, hauteur_chiffres)]."""
+    st = np.stack(frames).astype(np.int16)
+    d = np.abs(np.diff(st, axis=0)) > 22
+    n, H, W = d.shape
+    rate = d.mean(0)
+    events = d.sum(0)
+    keep = np.ones((H, W), bool)
+    for (x, y, w, h) in exclude:
+        keep[max(0, y - 4):y + h + 4, max(0, x - 4):x + w + 4] = False
+    fast = ((rate > 0.15) & keep).astype(np.uint8)
+    fast = cv2.dilate(fast, np.ones((3, 3), np.uint8))
+    num, lab, stats, _ = cv2.connectedComponentsWithStats(fast, connectivity=8)
+    secs = n / fps
+    med = np.median(st, axis=0)
+    out = []
+    for k in range(1, num):
+        x, y, w, h, a = stats[k]
+        if not (0.008 * H <= h <= 0.15 * H) or w > 0.3 * W or a < 6:
+            continue
+        # bande des chiffres : les décimales sont souvent plus petites, en bas du chiffre principal
+        b0, b1 = max(0, int(y + h - 2.2 * h)), min(H, int(y + h + 0.4 * h))
+        l0 = max(0, int(x - 6 * h))
+        band_ev = events[b0:b1, l0:x]
+        band_keep = keep[b0:b1, l0:x]
+        tick = (band_ev >= 1) & (band_ev <= secs + 2) & (rate[b0:b1, l0:x] < 0.15) & band_keep
+        if tick.sum() < 4:
+            continue
+        cols = np.where(tick.any(axis=0))[0]
+        # le chiffre des secondes change à intervalle d'une seconde
+        sub = d[:, b0:b1, l0:x][:, tick]
+        series = sub.sum(axis=1)
+        if series.max() <= 0:
+            continue
+        ev_frames = np.where(series > 0.3 * series.max())[0]
+        starts = [f for i, f in enumerate(ev_frames) if i == 0 or f - ev_frames[i - 1] > 3]
+        gaps = np.diff(starts) / fps
+        if len(gaps) == 0 or not np.all(np.abs(gaps - np.round(gaps)) < 0.15) or np.any(np.round(gaps) < 1):
+            continue
+        tx0 = l0 + int(cols.min())
+        # chiffres fixes plus à gauche (minutes, heures) : on suit l'encre tant que les trous restent courts
+        band = med[b0:b1]
+        kcols = keep[b0:b1].all(axis=0)
+        bg = np.median(band[:, kcols]) if kcols.any() else np.median(band)
+        ink = (np.abs(band - bg) > 40) & keep[b0:b1]
+        colink = ink.sum(axis=0) >= 2
+        trows = np.where(ink[:, tx0:x + w].any(axis=1))[0]
+        dh = (trows.max() - trows.min() + 1) if len(trows) else h
+        x0 = tx0
+        gap = 0
+        c = tx0 - 1
+        while c >= max(0, tx0 - int(6 * dh)) and keep[b0:b1, c].all():
+            if colink[c]:
+                x0, gap = c, 0
+            else:
+                gap += 1
+                if gap > 0.9 * dh:
+                    break
+            c -= 1
+        x1 = x + w
+        rows = np.where(ink[:, x0:x1].any(axis=1))[0]
+        y0 = b0 + (int(rows.min()) if len(rows) else 0)
+        y1 = b0 + (int(rows.max()) + 1 if len(rows) else b1 - b0)
+        hd = y1 - y0
+        m = max(2, int(0.25 * hd))
+        out.append((max(0, x0 - m), max(0, y0 - m), min(W, x1 + m) - max(0, x0 - m),
+                    min(H, y1 + m) - max(0, y0 - m), hd))
+    # les centièmes et les dixièmes donnent chacun une zone : réunies quand elles se recouvrent
+    merged = []
+    for c in sorted(out, key=lambda c: -c[2] * c[3]):
+        for i, m_ in enumerate(merged):
+            if _overlaps(c, m_):
+                x0_, y0_ = min(c[0], m_[0]), min(c[1], m_[1])
+                x1_, y1_ = max(c[0] + c[2], m_[0] + m_[2]), max(c[1] + c[3], m_[1] + m_[3])
+                merged[i] = (x0_, y0_, x1_ - x0_, y1_ - y0_, max(c[4], m_[4]))
+                break
+        else:
+            merged.append(c)
+    return merged
+
+
+def find_timer(path: str, exclude=(), duration: float = 0.0, probe_s: float = 4.0):
+    """Zone du timer LiveSplit, trouvée seule : là où des chiffres défilent au rythme de la vidéo, hors de l'écran
+    du jeu et de la webcam. Le plus grand des timers trouvés (le timer principal, pas celui du segment)."""
+    cap = cv2.VideoCapture(path)
+    if not cap.isOpened():
+        return None
+    Wf = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    duration = duration or (cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps)
+    scale = min(1.0, 960 / max(Wf, 1))
+    excl = [tuple(int(round(v * scale)) for v in r) for r in exclude if r]
+    found = []
+    for frac in (0.3, 0.5, 0.7):
+        frames, fps = _probe(cap, duration * frac, probe_s, scale)
+        if len(frames) > fps * 2:
+            found.append(_candidates(frames, fps, excl))
+    cap.release()
+    # zone vue au même endroit dans au moins deux morceaux de la vidéo
+    best = None
+    for i, cands in enumerate(found):
+        for c in cands:
+            votes = 1 + sum(any(_iou(c, o) > 0.4 for o in other) for j, other in enumerate(found) if j != i)
+            key = (votes >= 2, c[4], votes)
+            if votes >= 2 and (best is None or key > best[0]):
+                best = (key, c)
+    if best is None:
+        return None
+    x, y, w, h, _hd = best[1]
+    return tuple(int(round(v / scale)) for v in (x, y, w, h))
+
+
+def _iou(a, b):
+    ix = max(0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    return inter / float(a[2] * a[3] + b[2] * b[3] - inter or 1)
+
+
+def _changes(cap, rect, t: float, gap: float = 1.1) -> Optional[bool]:
+    """Le contenu de la zone change-t-il entre t et t + gap ? (un timer qui tourne change toujours)"""
+    x, y, w, h = rect
+    crops = []
+    for tt in (t, t + gap):
+        cap.set(cv2.CAP_PROP_POS_MSEC, tt * 1000)
+        ok, f = cap.read()
+        f = fix_frame(f) if ok else None
+        c = safe_crop(f, x, y, w, h) if f is not None else None
+        if c is None:
+            return None
+        crops.append(cv2.cvtColor(c, cv2.COLOR_BGR2GRAY).astype(np.int16))
+    return float((np.abs(crops[0] - crops[1]) > 40).mean()) > 0.004
+
+
+def _scan_stop(cap, rect, start, end, step):
+    t, last_run, still = start, None, 0
+    while t < end:
+        c = _changes(cap, rect, t)
+        if c:
+            last_run, still = t, 0
+        elif c is False and last_run is not None:
+            still += 1
+            if still * step >= 8 and still >= 3:
+                break
+        t += step
+    stopped = last_run is not None and (still * step >= 8 or end - last_run > 8)
+    return last_run if stopped else None
+
+
+def find_stop(path: str, rect, start: float, end: float) -> Optional[float]:
+    """Dernier instant (à 1 s près) où le timer tourne avant de s'arrêter pour de bon (fin de la run). Recherche
+    grossière sur les longues fins de vidéo, puis seconde par seconde autour de l'arrêt trouvé."""
+    cap = cv2.VideoCapture(path)
+    step = max(1.0, (end - start) / 400)
+    last = _scan_stop(cap, rect, start, end, step)
+    if last is not None and step > 1.0:
+        last = _scan_stop(cap, rect, last, min(end, last + step + 10), 1.0) or last
+    cap.release()
+    return last
+
+
+def readings_consistent(readings: list, every_s: float = 0.5) -> bool:
+    """Lecture plausible : la plupart des valeurs avancent au rythme de la vidéo (décalage presque constant)."""
+    if len(readings) < 20:
+        return False
+    t = np.array([r[0] for r in readings])
+    v = np.array([r[1] for r in readings])
+    dt, dv = np.diff(t), np.diff(v)
+    running = np.abs(dv - dt) < 0.3                  # le timer avance comme la vidéo
+    stopped = np.abs(dv) < 0.02                      # timer arrêté (avant le départ, après la fin)
+    # (un morceau coupé ne casse qu'une paire de lectures : c'est ce qu'on cherche ensuite)
+    return int(running.sum()) >= 20 and float((running | stopped).mean()) >= 0.8
+
+
+def _duration(path):
+    cap = cv2.VideoCapture(path)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    d = cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps
+    cap.release()
+    return d
+
+
+def stop_anchor(path, rect, duration: float, claimed: float):
+    """Point de repère : là où le timer s'arrête, il affiche le temps annoncé (à quelques secondes près)."""
+    if not claimed or duration <= claimed:
+        return None
+    stop = find_stop(path, rect, max(0.0, claimed - 30), duration - 1.5)
+    return (stop, claimed - 1.0, 3) if stop is not None else None
+
+
+def read_with_anchors(path, rect, anchors, progress=None):
+    """Calibre le timer sur le premier repère qui marche et le lit. Retourne (lectures, note)."""
+    last_err = "pas de point de repère pour le timer"
+    for cp_t, approx, spread in anchors:
+        try:
+            model = calibrate(path, rect, cp_t, approx, offsets=range(-int(spread), int(spread) + 1))
+        except Exception as e:
+            last_err = str(e)
+            continue
+        reads = read_timer(path, rect, model, progress=progress)
+        if readings_consistent(reads):
+            return reads, ""
+        last_err = "lecture du timer incohérente"
+    return [], last_err
+
+
+def auto_timer(path: str, exclude=(), duration: float = 0.0, claimed: float = 0.0, anchors=(), progress=None):
+    """Trouve le timer, le calibre et le lit sans aide. anchors : [(instant, valeur approchée, écart en s)] ;
+    la fin du timer (arrêté au temps annoncé) est essayée d'abord. Retourne (zone, lectures, note) ; zone None
+    si rien de fiable."""
+    duration = duration or _duration(path)
+    rect = find_timer(path, exclude, duration)
+    if rect is None:
+        return None, [], "aucun timer trouvé"
+    a = stop_anchor(path, rect, duration, claimed)
+    reads, note = read_with_anchors(path, rect, ([a] if a else []) + list(anchors), progress)
+    return (rect, reads, "") if reads else (None, [], note)

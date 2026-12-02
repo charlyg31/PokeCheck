@@ -50,21 +50,42 @@ Chaque ligne du journal commence par le numéro de l'instance ; une run qui plan
 Si l'écran du jeu n'a pas pu être lu (cadrage incertain, écran trop petit, jeu différent), la run est marquée
 « Analyse partielle » avec la raison, au lieu de « Rien à signaler ».
 
+Le timer LiveSplit est trouvé tout seul : là où des chiffres défilent au rythme de la vidéo, hors de l'écran du
+jeu et de la webcam (le plus grand, pas celui du segment). Ses chiffres sont appris là où il s'arrête à la fin de
+la run (il affiche alors le temps annoncé), ou à défaut au début de la run (discours du Prof. Chen). Il est
+ensuite lu toutes les demi-secondes : un timer qui saute par rapport à la vidéo montre un morceau retiré, un
+temps final différent du temps annoncé est signalé. Si la lecture n'est pas cohérente, le timer est laissé de côté.
+
 #### YouTube : « Sign in to confirm you're not a bot »
 Après beaucoup de téléchargements depuis la même adresse IP, YouTube peut bloquer le serveur. Les runs concernées
 sont marquées « Bloqué par YouTube » (pas « Erreur »), le batch s'arrête après 3 blocages d'affilée au lieu de
-tout marquer, et elles sont refaites automatiquement au lancement suivant. Pour débloquer, donne les cookies d'un
-compte YouTube connecté :
-1. dans le navigateur, connecte-toi à YouTube puis exporte les cookies au format Netscape (extension
-   « Get cookies.txt LOCALLY ») dans `cookies.txt` ;
+tout marquer, et elles sont refaites automatiquement au lancement suivant.
+
+Quel que soit le nombre d'instances, un seul téléchargement a lieu à la fois, avec 20 s de pause entre deux
+(`--pause-telechargements 60` pour espacer plus) : ce sont les rafales de téléchargements qui déclenchent le
+blocage. Les analyses, elles, tournent toujours en parallèle.
+
+**Sans compte ni cookies (à essayer d'abord)** : un fournisseur de jetons PO fait passer yt-dlp pour un vrai
+navigateur auprès de YouTube, sans rien qui expire. Avec Docker sur le serveur :
+```
+docker run --name bgutil-provider -d --restart unless-stopped -p 4416:4416 --init brainicism/bgutil-ytdlp-pot-provider
+.venv/bin/pip install -U bgutil-ytdlp-pot-provider "yt-dlp[default]"
+./lancer.sh --batch --nouvelles --instances 14 --site
+```
+yt-dlp trouve le fournisseur tout seul. Ne donne pas `--cookies` en même temps : jetons et cookies d'un autre
+navigateur se contredisent. yt-dlp a aussi besoin de Deno pour YouTube (`curl -fsSL https://deno.land/install.sh | sh`, puis `~/.deno/bin` dans le PATH).
+
+**Avec des cookies** (si le blocage continue) : les cookies d'un compte connecté débloquent, mais YouTube les
+renouvelle et ils expirent au bout de quelques semaines, ou plus tôt si le compte reste ouvert dans le navigateur.
+Utilise un **compte Google secondaire**, jamais ton compte principal (un compte qui télécharge beaucoup peut être
+limité) :
+1. dans une fenêtre de navigation privée, connecte-toi à YouTube avec ce compte, exporte les cookies au format
+   Netscape (extension « Get cookies.txt LOCALLY ») dans `cookies.txt`, puis ferme la fenêtre sans te déconnecter ;
 2. copie le fichier sur le serveur et relance avec `--cookies cookies.txt` :
 ```
-./lancer.sh --batch --nouvelles --instances 2 --cookies cookies.txt --site
+./lancer.sh --batch --nouvelles --instances 14 --cookies cookies.txt --site
 ```
-Un compte secondaire suffit. Moins d'instances en parallèle (2 au lieu de 4) limite aussi les blocages. Le fichier `cookies.txt`
-n'est jamais modifié : chaque téléchargement travaille sur sa propre copie (yt-dlp réécrit les cookies à chaque
-fois, et plusieurs instances en parallèle abîmaient le fichier). Pour que les cookies durent, exporte-les depuis
-une fenêtre de navigation privée, puis ferme-la sans te déconnecter.
+Le fichier `cookies.txt` n'est jamais modifié : chaque téléchargement travaille sur sa propre copie.
 
 Le site (`pokecheck_resultats/site/index.html`) est statique : il se met sur n'importe quel hébergement
 (GitHub Pages, serveur web…). Aux couleurs de la Game Boy : un onglet par catégorie, le classement trié par

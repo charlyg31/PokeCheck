@@ -277,6 +277,9 @@ def main(argv=None):
     ap.add_argument("--hauteur", type=int, default=1080, help="résolution de téléchargement (défaut 1080)")
     ap.add_argument("--cookies", help="cookies YouTube : fichier cookies.txt exporté d'un navigateur connecté, ou nom "
                                       "du navigateur sur cette machine (firefox, chrome) ; contourne « not a bot »")
+    ap.add_argument("--pause-telechargements", type=float, default=20, metavar="S",
+                    help="pause entre deux téléchargements YouTube, en secondes (défaut 20) ; un seul téléchargement "
+                         "à la fois quel que soit le nombre d'instances")
     ap.add_argument("--hacks", action="store_true", help="inclure les ROM hacks (Red ++…) : leurs données de jeu "
                                                        "diffèrent, la lecture des règles du jeu y est peu fiable")
     ap.add_argument("--site", action="store_true", help="génère le site à la fin")
@@ -290,6 +293,7 @@ def main(argv=None):
     if not (a.tout or a.nouvelles or a.diagnostic):
         ap.error("choisis --tout, --nouvelles ou --diagnostic")
 
+    os.environ["POKECHECK_DL_GAP"] = str(max(0.0, a.pause_telechargements))
     if a.cookies:
         os.environ["POKECHECK_COOKIES"] = os.path.abspath(a.cookies) if os.path.isfile(a.cookies) else a.cookies
     if a.diagnostic:

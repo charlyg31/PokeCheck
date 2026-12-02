@@ -19,10 +19,74 @@ def is_blocked(res: dict) -> bool:
 
 
 BOT_HELP = ("YouTube bloque les téléchargements depuis ce serveur (« Sign in to confirm you're not a bot »). Solutions : "
-            "1) exporter les cookies YouTube d'un navigateur connecté à un compte (extension « Get cookies.txt "
-            "LOCALLY »), copier le fichier sur le serveur et lancer avec --cookies cookies.txt ; 2) attendre quelques "
-            "heures et relancer avec --nouvelles (les runs bloquées sont refaites automatiquement) ; 3) moins "
-            "d'instances en même temps.")
+            "1) installer un fournisseur de jetons PO (sans compte, voir le README : bgutil-ytdlp-pot-provider) ; "
+            "2) exporter les cookies YouTube d'un compte secondaire depuis une fenêtre privée (extension « Get "
+            "cookies.txt LOCALLY »), copier le fichier sur le serveur et lancer avec --cookies cookies.txt ; "
+            "3) attendre quelques heures et relancer avec --nouvelles (les runs bloquées sont refaites "
+            "automatiquement).")
+
+
+def _alive(pid: int) -> bool:
+    if os.name != "posix":
+        return True                     # sous Windows, seul l'âge du verrou compte
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except Exception:
+        return True
+
+
+class download_slot:
+    """Un seul téléchargement YouTube à la fois sur la machine, avec une pause entre deux (POKECHECK_DL_GAP
+    secondes, 20 par défaut) : plusieurs instances qui téléchargent en même temps depuis la même adresse sont
+    vite prises pour un robot (« not a bot »). Les analyses, elles, continuent en parallèle."""
+
+    def __init__(self):
+        import tempfile
+        self.lock = os.path.join(tempfile.gettempdir(), "pokecheck_download.lock")
+        self.stamp = self.lock + ".last"
+        self.gap = float(os.environ.get("POKECHECK_DL_GAP", "20") or 0)
+
+    def __enter__(self):
+        import time
+        while True:
+            try:
+                fd = os.open(self.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, str(os.getpid()).encode())
+                os.close(fd)
+                break
+            except FileExistsError:
+                try:
+                    pid = int(open(self.lock).read().strip() or 0)
+                    old = time.time() - os.path.getmtime(self.lock) > 2 * 3600
+                    if old or (pid and not _alive(pid)):
+                        os.remove(self.lock)          # verrou laissé par une instance arrêtée
+                        continue
+                except (OSError, ValueError):
+                    pass
+                time.sleep(2)
+        try:
+            last = float(open(self.stamp).read())
+        except (OSError, ValueError):
+            last = 0.0
+        wait = last + self.gap - time.time()
+        if wait > 0:
+            time.sleep(min(wait, self.gap))
+        return self
+
+    def __exit__(self, *exc):
+        import time
+        try:
+            with open(self.stamp, "w") as f:
+                f.write(str(time.time()))
+        finally:
+            try:
+                os.remove(self.lock)
+            except OSError:
+                pass
+        return False
 
 
 def _clean_err(e) -> str:
@@ -66,7 +130,7 @@ def download_video(url: str, folder: str, progress=None, max_height: int = 1080,
         else:
             opts["cookiesfrombrowser"] = (cookies,)            # « firefox », « chrome »… sur la même machine
     try:
-        with yt_dlp.YoutubeDL(opts) as y:
+        with download_slot(), yt_dlp.YoutubeDL(opts) as y:
             info = y.extract_info(url, download=True)
             path = y.prepare_filename(info)
     except Exception as e:
