@@ -238,6 +238,35 @@ def limit_flood(findings: list, duration: float) -> list:
     return out
 
 
+def uniform_screens(times, flat, mean) -> list:
+    """Passages où l'écran du jeu est uni (noir ou blanc) : [début, durée, « noir »/« blanc »/« gris »].
+    Dans le jeu, ces écrans (portes, escaliers, Vol, entrée en combat, flash du menu) durent toujours à peu près
+    le même temps : on les garde pour comparer, d'une run à l'autre, les durées de chaque sorte de transition
+    (un raccord caché dans un écran noir le rallonge ou le raccourcit)."""
+    times, flat, mean = list(times), list(flat), list(mean)
+    if not times or not mean:
+        return []
+    lv = [m for m in mean if m >= 0]
+    if not lv:
+        return []
+    dark, light = float(np.percentile(lv, 1)), float(np.percentile(lv, 99))
+    out, i, n = [], 0, min(len(times), len(flat), len(mean))
+    while i < n:
+        if not flat[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and flat[j + 1] and abs(mean[j + 1] - mean[i]) < 12:
+            j += 1
+        m = mean[i]
+        color = "noir" if abs(m - dark) < 25 else ("blanc" if abs(m - light) < 25 else "gris")
+        dur = times[j] - times[i] + (times[1] - times[0] if n > 1 else 0)
+        if dur >= 0.05:
+            out.append([round(times[i], 3), round(dur, 3), color])
+        i = j + 1
+    return out
+
+
 class VideoAnalyzer:
     def __init__(self, path: str, regions: Regions, analyze_audio: bool = True):
         self.path = path
@@ -278,6 +307,7 @@ class VideoAnalyzer:
 
         times, d_game, d_cam, d_timer, d_full = [], [], [], [], []
         g_flat = []          # écran du jeu uni (noir ou blanc : fondu, porte, flash de menu)
+        g_mean = []          # luminosité moyenne de l'écran du jeu
         ov_dx = [[] for _ in overlays]
         ov_dy = [[] for _ in overlays]
         ov_resp = [[] for _ in overlays]
@@ -311,6 +341,7 @@ class VideoAnalyzer:
 
             d_game.append(diff_of("game", game, (160, 144)))
             g_flat.append(bool(game is not None and prev.get("game") is not None and prev["game"].std() < 6.0))
+            g_mean.append(float(prev["game"].mean()) if game is not None and prev.get("game") is not None else -1.0)
             d_cam.append(diff_of("cam", cam, (96, 72)))
             d_timer.append(diff_of("timer", timer, (128, 40)))
             d_full.append(diff_of("full", (0, 0, W, H), (64, 36)))
@@ -357,6 +388,7 @@ class VideoAnalyzer:
         res.times = times
         res.duration = float(times[-1] + 1 / fps) if n else 0.0
         res.metrics.update({
+            "fades": uniform_screens(times, g_flat, g_mean),
             "game": np.array(d_game), "game_flat": np.array(g_flat, bool), "webcam": np.array(d_cam),
             "timer": np.array(d_timer),
             "full": np.array(d_full),

@@ -74,6 +74,7 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
                                 "coup (version YouTube d'une diffusion), mais à vérifier : sur une vidéo continue de la run, "
                                 "c'est impossible."))
     out = {"pokecheck_version": __version__, "duration": res.duration, "fps": res.fps,
+           "fades": res.metrics.get("fades") or [],
            "frames": res.frame_count, "regions": regions.to_dict(), "framing_confidence": framing_conf,
            "timeline": [], "charts": {}, "crits": [], "rng": {}}
     if regions.timer and timer_cp:
