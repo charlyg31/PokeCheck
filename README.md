@@ -29,6 +29,14 @@ télécharge la vidéo (720p par défaut) dans un dossier temporaire, cadre l'é
 l'analyse (vidéo, audio, écran du jeu, combats, DV, RNG, critiques, passages copiés, historique du runner),
 écrit `pokecheck_resultats/resultats/<id>.json`, puis supprime la vidéo. On peut l'arrêter et le relancer :
 `--nouvelles` reprend où il s'était arrêté (`--reessayer` refait les runs en erreur).
+
+Quand une version corrige des fausses alertes, les runs analysées avant qui ont des moments à voir apparaissent
+« Analyse à refaire » sur le site, sans leurs alertes. `--refaire-alertes` (avec `--nouvelles`) refait seulement
+celles-là :
+
+```
+./lancer.sh --batch --nouvelles --refaire-alertes --site
+```
 Options : `--jeu Yellow`, `--categorie Glitchless`, `--top 100` (défaut ; 0 = tous), `--limite 20`, `--hauteur 1080`
 (défaut), `--hacks` pour inclure les ROM hacks (exclues par défaut : leurs données de jeu diffèrent).
 

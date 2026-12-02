@@ -158,6 +158,7 @@ R("Rencontre : {x}", "Encounter: {x}", x=N)
 R("K.O. : {x} (par {y})", "KO: {x} (by {y})", x=N)
 R("K.O. : {x}", "KO: {x}", x=N)
 R("{x} monte au niveau {n}", "{x} grew to level {n}", x=N)
+R("Stats au level up : {s} (lecture incomplète, ignorée)", "Stats at level up: {s} (incomplete reading, ignored)", s=ST)
 R("Stats au level up : {s}", "Stats at level up: {s}", s=ST)
 R("Résumé : {x} (n° {d}) niv. {lv} — {s}", "Summary: {x} (#{d}) lv. {lv} — {s}", x=N, s=ST)
 R("IGT affiché : {v}", "IGT shown: {v}")
@@ -222,6 +223,10 @@ R("Lu à l'écran à {t} : la barre de PV adverse passe de 48 à {px} pixels{c},
   "dégâts ne permet, même avec une baisse de stat non lue. À vérifier image par image.",
   "Read on screen at {t}: the enemy HP bar goes from 48 to {px} pixels{c}, which no enemy DV or damage roll allows, "
   "even with an unread stat drop. Check frame by frame.", c=_CRIT)
+R("Lu à l'écran à {t} : {o} PV perdus ({a} → {b}){c}, mais le jeu ne peut infliger que {lo}-{hi} dans cette "
+  "situation. La barre de PV n'a pas confirmé la lecture, et {l} PV (un chiffre manqué) donnerait des dégâts normaux.",
+  "Read on screen at {t}: {o} HP lost ({a} → {b}){c}, but the game can only deal {lo}-{hi} in this situation. The HP "
+  "bar didn't confirm the reading, and {l} HP (a missed digit) would give normal damage.", c=_CRIT)
 R("{o} dégâts → jet(s) {r} ({n}/39). Possibles : {x}.", "{o} damage → roll(s) {r} ({n}/39). Possible: {x}.", x=_rolls)
 R("{o} dégâts observés, mais le calcul du jeu donne : {x}. Vérifie les stats, les niveaux de stats (+/-), les badges, "
   "Protection/Mur Lumière ; si tout est juste, la run est modifiée.",

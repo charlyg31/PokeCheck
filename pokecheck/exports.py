@@ -11,6 +11,7 @@ import zipfile
 
 from .core.download import is_blocked
 from .core.models import fmt_time
+from . import stale_alert
 from .i18n import lang, t, tx
 
 DIR = "telechargements"
@@ -62,6 +63,8 @@ def status_of(res) -> str:
         return t("Vidéo illisible", "Unreadable video")
     a = res.get("analysis") or {}
     n2 = sum(1 for f in a.get("findings", []) if f.get("severity", 0) >= 2)
+    if stale_alert(res):
+        return t("Analyse à refaire", "Analysis to redo")
     if n2:
         return f"{n2} moment{'s' if n2 > 1 else ''} " + t("à voir", "to watch")
     if (a.get("screen_status") or {}).get("ok") is False:
@@ -98,19 +101,15 @@ def report_text(res: dict, disclaimer: str) -> str:
     for k, v in rows:
         add(f"{k.ljust(w)}: {v}")
     add("")
-    from . import __version__, ANALYSIS_VERSION
-
-    def _vt(x):
-        try:
-            return tuple(int(p) for p in str(x).split(".")[:3])
-        except ValueError:
-            return (0,)
+    from . import __version__
     v = res.get("pokecheck_version")
-    if v and _vt(v) < _vt(ANALYSIS_VERSION):
-        add(t(f"ATTENTION : analyse faite avec PokeCheck {v}, la version actuelle est {__version__}. Les versions "
-              "récentes corrigent des fausses alertes : refais l'analyse avant de tirer des conclusions.",
-              f"WARNING: analysis made with PokeCheck {v}, the current version is {__version__}. Recent versions fix "
-              "false alerts: redo the analysis before drawing conclusions."))
+    if stale_alert(res):
+        add(t(f"ATTENTION : analyse faite avec PokeCheck {v}, la version actuelle est {__version__}. Des fausses "
+              "alertes ont été corrigées depuis : les moments à voir ci-dessous seront revus à la prochaine analyse "
+              "(--nouvelles --refaire-alertes). N'en tire pas de conclusion avant.",
+              f"WARNING: analysis made with PokeCheck {v}, the current version is {__version__}. False alerts have "
+              "been fixed since: the moments to watch below will be reviewed at the next analysis "
+              "(--nouvelles --refaire-alertes). Don't draw conclusions from them before."))
         add("")
     add(disclaimer)
     add("")

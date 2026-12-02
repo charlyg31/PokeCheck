@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unicodedata
+from functools import lru_cache
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -97,6 +98,28 @@ def _sprite_lookup(samples):
     return look
 
 
+@lru_cache(maxsize=128)
+def _stat_bounds(level: int) -> dict:
+    """Plus petite et plus grande valeur possible de chaque stat à ce niveau, toutes espèces confondues."""
+    bases = [v["base"] for v in g.data()["species"].values()]
+    out = {}
+    for i, k in enumerate(g.STATS):
+        lo = min(g.calc_stat(b[i], 0, level, 0, i == 0) for b in bases)
+        hi = max(g.calc_stat(b[i], 15, level, 65535, i == 0) for b in bases)
+        out[k] = (lo, hi)
+    return out
+
+
+def stats_plausible(level, stats: dict) -> bool:
+    """Faux si une stat lue est impossible pour n'importe quel Pokémon à ce niveau. Sert pour la boîte du level
+    up, qui peut être lue à moitié dessinée par-dessus l'interface de combat (niveau et PV pris pour la Vitesse et
+    le Spécial) ; une vraie anomalie de stats se voit aussi dans l'écran de résumé et dans les dégâts."""
+    if not level or not 1 <= level <= 100:
+        return True
+    b = _stat_bounds(int(level))
+    return all(b[k][0] <= v <= b[k][1] for k, v in stats.items() if k in b and v is not None)
+
+
 def analyze_events(events: list, versions=("red", "blue"), video_duration: float = 0.0, samples=None,
                    path: str = None, rect=None, nicknames: dict = None) -> ScreenReport:
     from .nicknames import track_samples, norm
@@ -148,7 +171,12 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
                 nick_species.setdefault(d["name"], sp)
         elif e.kind == "levelup_box":
             st = d["stats"]
-            rep.timeline.append((e.t, "Stats au level up : " + ", ".join(f"{g.STAT_FR[k]} {v}" for k, v in st.items())))
+            txt = "Stats au level up : " + ", ".join(f"{g.STAT_FR[k]} {v}" for k, v in st.items())
+            lv_box = pending_level.get("level") if pending_level and e.t - pending_level["t"] < 8 else None
+            if lv_box and not stats_plausible(lv_box, st):
+                rep.timeline.append((e.t, txt + " (lecture incomplète, ignorée)"))
+                continue
+            rep.timeline.append((e.t, txt))
             if pending_level and e.t - pending_level["t"] < 8:
                 # sprite vu juste avant, au niveau d'avant (combat) ou quelques niveaux plus bas (Super Bonbons
                 # donnés depuis le menu, où le sprite n'est pas affiché)
@@ -157,6 +185,8 @@ def analyze_events(events: list, versions=("red", "blue"), video_duration: float
                     (e.t, lv_, st, seen_sprite(pending_level["name"], e.t, 90, 1, set(range(lv_ - 5, lv_ + 1)))))
         elif e.kind == "status":
             key = next((k for k, v in g.data()["species"].items() if v["dex"] == d["dex"]), None)
+            # (pas de garde ici : l'écran de résumé s'affiche en entier, une stat hors de portée y est une vraie
+            # anomalie)
             rep.timeline.append((e.t, f"Résumé : {d['name']} (n° {d['dex']:03d}) niv. {d['level']} — " +
                                  ", ".join(f"{g.STAT_FR[k]} {v}" for k, v in d["stats"].items())))
             if key:

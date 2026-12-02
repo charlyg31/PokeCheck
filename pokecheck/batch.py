@@ -21,7 +21,7 @@ import time
 import traceback
 from datetime import datetime
 
-from . import __version__
+from . import __version__, stale_alert
 from .core.history import analyze_runner, is_gen1
 from .core.models import fmt_time
 from .core.src_api import SrcClient, player_name
@@ -269,6 +269,9 @@ def main(argv=None):
     ap.add_argument("--categorie", default="", help="filtre sur la catégorie (ex. Glitchless)")
     ap.add_argument("--limite", type=int, default=0, help="nombre maximum de runs analysées ce lancement")
     ap.add_argument("--reessayer", action="store_true", help="refait aussi les runs en erreur")
+    ap.add_argument("--refaire-alertes", action="store_true",
+                    help="refait aussi les runs qui ont des moments à voir et qui ont été analysées avant la "
+                         "dernière correction de l'analyse (fausses alertes corrigées depuis)")
     ap.add_argument("--zones", help="fichier JSON { \"id de la run\": [x, y, largeur, hauteur] } pour les runs dont "
                                     "l'écran n'est pas trouvé (approximatif suffit, recalé automatiquement)")
     ap.add_argument("--hauteur", type=int, default=1080, help="résolution de téléchargement (défaut 1080)")
@@ -336,13 +339,15 @@ def main(argv=None):
                 todo.append(r)
                 continue
         if a.nouvelles and os.path.exists(path):
-            if not a.reessayer:
-                continue
             try:
-                if json.load(open(path, encoding="utf-8")).get("status") == "ok":
-                    continue
+                prev = json.load(open(path, encoding="utf-8"))
             except Exception:
-                pass
+                prev = {}
+            if a.refaire_alertes and stale_alert(prev):
+                todo.append(r)
+                continue
+            if not a.reessayer or prev.get("status") == "ok":
+                continue
         todo.append(r)
     # runs bloquées par YouTube la dernière fois : toujours refaites (ce n'était pas la vidéo)
     for r in runs:

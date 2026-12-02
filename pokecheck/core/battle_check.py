@@ -461,6 +461,19 @@ def check_hits(hits: list, observations: dict, species_at=None, require_verified
                 continue
             checked += 1
             if not ok and not enemy_hit_ok(True)[0]:
+                # PV non confirmés par la barre : un chiffre des dizaines (ou centaines) pâle peut être pris pour une
+                # case vide (« 33 » lu « 3 ») ; si le nombre complet donne des dégâts normaux, la lecture est en cause
+                lost = next((a for k in range(1, 10) for a in [h.hp_after + k * 10 ** len(str(h.hp_after))]
+                             if a < h.hp_before and rng[0] <= h.hp_before - a <= rng[1]), None)
+                if lost is not None and not h.hp_verified:
+                    F.append(Finding("écran", "auto_damage_impossible", 0,
+                                     f"Dégâts incohérents (lecture douteuse) : {mv['name']} de {g.sp_name(h.enemy_species)}",
+                                     f"Lu à l'écran à {fmt_time(h.t)} : {obs} PV perdus "
+                                     f"({h.hp_before} → {h.hp_after}){' sur un coup critique' if h.crit else ''}, "
+                                     f"mais le jeu ne peut infliger que {rng[0]}-{rng[1]} dans cette situation. "
+                                     f"La barre de PV n'a pas confirmé la lecture, et {lost} PV (un chiffre manqué) "
+                                     "donnerait des dégâts normaux.", h.t))
+                    continue
                 impossible += 1
                 F.append(Finding("écran", "auto_damage_impossible", 2,
                                  f"Dégâts impossibles : {mv['name']} de {g.sp_name(h.enemy_species)}",

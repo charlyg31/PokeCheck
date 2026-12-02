@@ -420,7 +420,9 @@ def money_findings(samples) -> list:
             continue
         if last is not None and last[1] != mo:
             t0, m0 = last
-            if not unsure and not pending_fight and mo > m0 + gained and flagged < 3:
+            # somme lue avant d'être écrite en entier (le jeu écrit les chiffres un par un) : ¥214 puis ¥21481
+            partial = s.t - t0 < 3 and mo > m0 and str(mo).startswith(str(m0))
+            if not partial and not unsure and not pending_fight and mo > m0 + gained and flagged < 3:
                 F.append(Finding("écran", "money_rollback", 2, "Argent sorti de nulle part",
                                  f"¥{m0} à {fmt_time(t0)}, puis ¥{mo} à {fmt_time(s.t)} : ¥{mo - m0 - gained} de plus que "
                                  f"ce qui a été gagné entre les deux (¥{gained} de combats, ventes et Jackpot lus). "

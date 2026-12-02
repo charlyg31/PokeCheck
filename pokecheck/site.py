@@ -22,6 +22,7 @@ import sys
 from collections import defaultdict
 from datetime import date, datetime
 
+from . import stale_alert
 from .core.download import is_blocked
 from . import __version__
 from .core.models import fmt_time
@@ -613,7 +614,10 @@ def _index_page(runs, results, exp, top):
                     pts = _points(res)
                     n2 = sum(1 for p in pts if p["severity"] >= 2)
                     partial = (a.get("screen_status") or {}).get("ok") is False
-                    if n2:
+                    if stale_alert(res):
+                        status = (f'<span class="chip wait" title="{t("Analysée avec une ancienne version : fausses alertes corrigées depuis", "Analyzed with an older version: false alerts fixed since")}">'
+                                  f'{t("Analyse à refaire", "Analysis to redo")}</span>')
+                    elif n2:
                         pl = "s" if n2 > 1 else ""
                         status = f'<span class="chip a">{n2} moment{pl} {t("à voir", "to watch")}</span>'
                     elif partial:
@@ -701,7 +705,7 @@ def _run_page(res, img_dir=None, write_images=True):
     img_href = "img/" if lang() == "fr" else "../../runs/img/"
     json_href = f"../{DL_DIR_FR}/{rid}.json" if lang() == "fr" else f"../../{DL_DIR_FR}/{rid}.json"
     pts = sorted(_points(res), key=lambda x: (x.get("time_s") is None, x.get("time_s") or 0))
-    n2 = sum(1 for p in pts if p["severity"] >= 2)
+    n2 = 0 if stale_alert(res) else sum(1 for p in pts if p["severity"] >= 2)
     timeline = a.get("timeline") or []
     findings = a.get("findings", [])
     n_checks = len([f for f in findings if f.get("severity", 0) == 0]) + sum(
@@ -725,6 +729,15 @@ def _run_page(res, img_dir=None, write_images=True):
         return _page(title, hero + f'<section class="blk"><h2>{t("Vidéo illisible", "Unreadable video")}</h2>'
                      f'<p class="sub">{E(tx(res.get("error", "")))}</p></section>', 1, path)
     body = [hero]
+    if stale_alert(res):
+        v = E(res.get("pokecheck_version", ""))
+        body.append('<div class="warn">' + t(
+            f"<b>Analyse à refaire.</b> Cette run a été analysée avec PokeCheck {v}. Des fausses alertes ont été "
+            "corrigées depuis : les moments à voir ci-dessous seront revus à la prochaine analyse. N'en tire pas de "
+            "conclusion d'ici là.",
+            f"<b>Analysis to redo.</b> This run was analyzed with PokeCheck {v}. False alerts have been fixed since: "
+            "the moments to watch below will be reviewed at the next analysis. Don't draw conclusions from them "
+            "until then.") + '</div>')
     dur = a.get("duration") or 0
     ss = a.get("screen_status") or {}
     if ss.get("ok") is False:

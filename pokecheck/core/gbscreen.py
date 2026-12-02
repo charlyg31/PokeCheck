@@ -243,12 +243,26 @@ def read_number(sc: Screen, row: int, c0: int, c1: int, min_conf: float = 0.7) -
 # --------------------------------------------------------------------------
 # Détection des écrans
 # --------------------------------------------------------------------------
+# libellés de la boîte de stats du level up (pret/pokered .StatsText), 3 premières lettres : anglais, français
+# (FOR DEF VIT SPE), allemand, espagnol, italien
+_BOX_LABELS = (("ATT", "FOR", "ANG", "ATA"), ("DEF", "VER", "DIF"), ("SPE", "VIT", "INI", "VEL"),
+               ("SPE", "ESP"))
+
+
+def _label_ok(txt: str, labels) -> bool:
+    head = txt[:3]
+    return any(sum(a == b for a, b in zip(head, lab)) >= 2 for lab in labels)
+
+
 def levelup_box(sc: Screen):
+    """Boîte de stats du level up (pret/pokered PrintStatsBox, cadre en 9,2). Chacune des quatre lignes doit porter
+    son libellé : le jeu envoie l'écran à l'affichage en trois morceaux, et une image prise pendant que la boîte
+    apparaît ou disparaît mélange le haut de la boîte avec le bas de l'interface de combat (niveau et PV du
+    Pokémon lus à la place de la Vitesse et du Spécial)."""
     vals = [read_number(sc, r, 15, 17) for r in (4, 6, 8, 10)]
     if any(v is None for v in vals):
         return None
-    letters = sum(ch.isalpha() for r in (3, 5, 7, 9) for ch in sc.grid[r][11:18])
-    if letters < 12:
+    if not all(_label_ok(sc.text(r, 11, 18), labs) for r, labs in zip((3, 5, 7, 9), _BOX_LABELS)):
         return None
     return dict(zip(("atk", "def", "spd", "spc"), vals))
 
@@ -274,17 +288,25 @@ _MONEY_RE = re.compile(r"(MONEY|ARGENT)[^\d]{0,3}(\d{1,6})")
 _MONEY_LABEL = re.compile(r"MONEY|ARG\.")
 
 
+def _yen_number(sc: Screen, row: int, c0: int = 0, c1: int = 20):
+    """Somme écrite après le signe ¥ sur une ligne, lue chiffre par chiffre avec les seuls modèles de chiffres
+    (la lecture du texte peut prendre un 8 pour un B et couper la somme)."""
+    cells = sc.cells[row] if sc.cells else list(sc.grid[row])
+    for c in range(c0, min(c1, len(cells))):
+        if cells[c] == "¥":
+            return read_number(sc, row, c + 1, min(c + 6, 19))
+    return None
+
+
 def money(sc: Screen):
     """Argent affiché : boîte du magasin (pret/pokered DisplayMoneyBox : « MONEY » en haut à droite, la somme
     juste dessous) ou carte dresseur (« MONEY/¥3000 »)."""
     if _MONEY_LABEL.search(sc.text(0, 11, 20)):
-        m = re.search(r"¥?\s*(\d{1,6})", sc.text(1, 11, 20))
-        if m:
-            return int(m.group(1))
+        v = _yen_number(sc, 1, 11, 20)
+        return v if v is not None else read_number(sc, 1, 13, 18)     # ¥ en 12,1, chiffres à gauche dès 13,1
     for r in range(18):
-        m = _MONEY_RE.search(sc.text(r))
-        if m:
-            return int(m.group(2))
+        if _MONEY_RE.search(sc.text(r)):
+            return _yen_number(sc, r)
     return None
 
 
