@@ -429,9 +429,15 @@ def _candidates(frames, fps, exclude):
                     break
             c -= 1
         x1 = x + w
-        rows = np.where(ink[:, x0:x1].any(axis=1))[0]
-        y0 = b0 + (int(rows.min()) if len(rows) else 0)
-        y1 = b0 + (int(rows.max()) + 1 if len(rows) else b1 - b0)
+        # hauteur : la ligne d'encre qui contient les chiffres qui défilent, sans la ligne du dessus ou du dessous
+        # (timer du segment, « PB », « Best ») séparée par une rangée vide
+        rowink = ink[:, tx0:x1].sum(axis=1) >= 1
+        r0, r1 = y - b0, y + h - 1 - b0
+        while r0 > 0 and (rowink[r0 - 1] or (r0 > 1 and rowink[r0 - 2])):
+            r0 -= 1
+        while r1 < len(rowink) - 1 and (rowink[r1 + 1] or (r1 < len(rowink) - 2 and rowink[r1 + 2])):
+            r1 += 1
+        y0, y1 = b0 + r0, b0 + r1 + 1
         hd = y1 - y0
         m = max(2, int(0.25 * hd))
         out.append((max(0, x0 - m), max(0, y0 - m), min(W, x1 + m) - max(0, x0 - m),
@@ -440,7 +446,8 @@ def _candidates(frames, fps, exclude):
     merged = []
     for c in sorted(out, key=lambda c: -c[2] * c[3]):
         for i, m_ in enumerate(merged):
-            if _overlaps(c, m_):
+            vo = min(c[1] + c[3], m_[1] + m_[3]) - max(c[1], m_[1])
+            if _overlaps(c, m_) and vo >= 0.6 * min(c[3], m_[3]):        # même ligne de chiffres
                 x0_, y0_ = min(c[0], m_[0]), min(c[1], m_[1])
                 x1_, y1_ = max(c[0] + c[2], m_[0] + m_[2]), max(c[1] + c[3], m_[1] + m_[3])
                 merged[i] = (x0_, y0_, x1_ - x0_, y1_ - y0_, max(c[4], m_[4]))

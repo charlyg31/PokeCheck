@@ -277,6 +277,7 @@ class VideoAnalyzer:
                              "win": cv2.createHanningWindow(size, cv2.CV_32F), "ref": None})
 
         times, d_game, d_cam, d_timer, d_full = [], [], [], [], []
+        g_flat = []          # écran du jeu uni (noir ou blanc : fondu, porte, flash de menu)
         ov_dx = [[] for _ in overlays]
         ov_dy = [[] for _ in overlays]
         ov_resp = [[] for _ in overlays]
@@ -309,6 +310,7 @@ class VideoAnalyzer:
                 return float(cv2.absdiff(c, p).mean())
 
             d_game.append(diff_of("game", game, (160, 144)))
+            g_flat.append(bool(game is not None and prev.get("game") is not None and prev["game"].std() < 6.0))
             d_cam.append(diff_of("cam", cam, (96, 72)))
             d_timer.append(diff_of("timer", timer, (128, 40)))
             d_full.append(diff_of("full", (0, 0, W, H), (64, 36)))
@@ -355,7 +357,8 @@ class VideoAnalyzer:
         res.times = times
         res.duration = float(times[-1] + 1 / fps) if n else 0.0
         res.metrics.update({
-            "game": np.array(d_game), "webcam": np.array(d_cam), "timer": np.array(d_timer),
+            "game": np.array(d_game), "game_flat": np.array(g_flat, bool), "webcam": np.array(d_cam),
+            "timer": np.array(d_timer),
             "full": np.array(d_full),
             "overlay_dx": [np.array(a) for a in ov_dx], "overlay_dy": [np.array(a) for a in ov_dy],
             "overlay_resp": [np.array(a) for a in ov_resp], "overlay_sharp": [np.array(a) for a in ov_sharp],
@@ -477,6 +480,11 @@ class VideoAnalyzer:
             z = robust_z(x, block, floor=0.4)
             thr_abs = {"webcam": 5.0, "game": 8.0}[name]
             idx = np.where((z > 9) & (x > thr_abs))[0]
+            if name == "game" and len(m.get("game_flat", [])) == len(x):
+                # passage d'un écran uni (noir, blanc) au jeu : fondu, porte, Vol, flash — normal, et c'est
+                # souvent là que le runner appuie sur « split », ce qui fait bouger le panneau des splits
+                fl = m["game_flat"]
+                idx = np.array([k for k in idx if not (fl[k] or (k > 0 and fl[k - 1]))], int)
             for k in idx:
                 ev.append((float(t[k]), name, float(z[k])))
             m[name + "_spikes"] = len(idx)

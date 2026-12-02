@@ -1,7 +1,7 @@
-__version__ = "1.7.0"
+__version__ = "1.7.1"
 # dernière version qui change les résultats de l'analyse : les runs plus anciennes qui ont des moments à voir sont
 # signalées « Analyse à refaire » (fausses alertes corrigées depuis) et refaites avec --refaire-alertes
-ANALYSIS_VERSION = "1.6.1"
+ANALYSIS_VERSION = "1.7.1"
 
 
 def _vt(v) -> tuple:

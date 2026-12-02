@@ -182,12 +182,18 @@ def parse_battles(samples: list) -> list:
             from .nicknames import norm
             st["nick"] = norm(s.hud) or s.hud
         if pending is not None:
-            if pending.attacker == "enemy" and stable_hp is not None and s.t - pending.t > 0.3:
+            # on garde le premier palier atteint après les dégâts : si les PV (ou la barre) rebougent ensuite, c'est
+            # un autre coup dont le texte n'a pas été lu (le même texte relu d'un tour à l'autre est fusionné)
+            if pending.attacker == "enemy" and stable_hp is not None and s.t - pending.t > 0.3 and \
+                    not (pending.hp_after_n >= 3 and pending.hp_after != pending.hp_before and
+                         stable_hp != pending.hp_after):
                 if php is not None and php == stable_hp:
                     pending.hp_after_n = pending.hp_after_n + 1 if pending.hp_after == stable_hp else 1
                     pending.hp_verified = pending.hp_verified_before and stable_ok
                 pending.hp_after = stable_hp
-            if pending.attacker == "player" and stable_bar is not None and bar_t > pending.t + 0.3:
+            if pending.attacker == "player" and stable_bar is not None and bar_t > pending.t + 0.3 and \
+                    not (pending.bar_after_n >= 3 and pending.bar_after != pending.bar_before and
+                         stable_bar != pending.bar_after):
                 if s.e_bar is not None and s.e_bar == stable_bar:
                     pending.bar_after_n = pending.bar_after_n + 1 if pending.bar_after == stable_bar else 1
                 pending.bar_after = stable_bar     # seulement une barre relue après le coup
