@@ -3,8 +3,8 @@ plantée ou arrêtée de force (redémarrage du serveur, instance tuée) : sans 
 le disque.
 
 Chaque dossier porte le numéro du processus qui l'a créé (fichier .pokecheck_pid) : s'il ne tourne plus, le
-dossier est un reste et il est supprimé. Les anciens dossiers sans ce fichier sont supprimés quand plus rien n'y a
-été écrit depuis ANCIEN heures. Un dossier gardé exprès (--garder-video) porte .pokecheck_garder et n'est jamais
+dossier est un reste et il est supprimé. Les anciens dossiers sans ce fichier (versions précédentes) sont supprimés
+s'ils datent d'avant le lancement du batch en cours, ou quand plus rien n'y a été écrit depuis ANCIEN heures. Un dossier gardé exprès (--garder-video) porte .pokecheck_garder et n'est jamais
 touché."""
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ def _size(d: str) -> int:
     return n
 
 
-def stale(d: str, now: float | None = None) -> bool:
+def stale(d: str, now: float | None = None, before: float | None = None) -> bool:
     if os.path.exists(os.path.join(d, KEEP_FILE)):
         return False
     try:
@@ -82,11 +82,13 @@ def stale(d: str, now: float | None = None) -> bool:
         pid = None
     if pid is not None:
         return pid != os.getpid() and not _alive(pid)
-    return (now or time.time()) - _last_write(d) > ANCIEN * 3600
+    last = _last_write(d)
+    return (before is not None and last < before) or (now or time.time()) - last > ANCIEN * 3600
 
 
-def cleanup(base: str | None = None, log=None) -> tuple[int, int]:
-    """Supprime les restes d'analyses terminées ou plantées. Renvoie (nombre de dossiers, octets libérés)."""
+def cleanup(base: str | None = None, log=None, before: float | None = None) -> tuple[int, int]:
+    """Supprime les restes d'analyses terminées ou plantées. before : heure de lancement du batch, les dossiers
+    sans numéro de processus écrits avant sont des restes. Renvoie (nombre de dossiers, octets libérés)."""
     base = base or tempfile.gettempdir()
     n = freed = 0
     now = time.time()
@@ -99,7 +101,7 @@ def cleanup(base: str | None = None, log=None) -> tuple[int, int]:
         if not name.startswith(PREFIX) or not os.path.isdir(d) or os.path.islink(d):
             continue
         try:
-            if not stale(d, now):
+            if not stale(d, now, before):
                 continue
             size = _size(d)
             shutil.rmtree(d, ignore_errors=True)
