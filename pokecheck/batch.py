@@ -143,7 +143,11 @@ def analyze_one(run: dict, out_dir: str, history_cache: dict, max_height: int = 
         if h and h < max_height * 0.7:
             result["analysis"]["findings"].insert(0, {
                 "source": "vidéo", "kind": "low_res", "severity": 0, "severity_label": "Info",
-                "title": f"Vidéo analysée en {h}p seulement", "detail": LOW_RES_HELP, "time_s": None, "end_s": None})
+                "title": f"Vidéo analysée en {h}p seulement",
+                "detail": LOW_RES_HELP if any(k in (run.get("video") or "") for k in ("youtube.", "youtu.be")) else
+                ("La vidéo n'existe pas en meilleure qualité sur " + ("Twitch" if "twitch." in (run.get("video") or "") else "ce site") +
+                 " (souvent le cas des anciennes VOD) : le texte du jeu peut être plus difficile à lire."),
+                "time_s": None, "end_s": None})
     except YouTubeBlocked as e:
         # pas la faute de la vidéo : YouTube bloque le serveur ; la run sera refaite au prochain lancement
         result["status"] = "bloqué"

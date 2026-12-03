@@ -612,7 +612,8 @@ class VideoAnalyzer:
 
         names = {"webcam": "saut de webcam", "game": "changement brusque du jeu",
                  "overlay": "déplacement de l'overlay", "audio": "coupure audio", "pts": "images manquantes",
-                 "sharp": "changement de netteté/encodage", "freeze": "image figée"}
+                 "sharp": "changement de netteté/encodage", "freeze": "image figée",
+                 "audio_level": "saut de volume"}
         strong_sig = {"webcam", "overlay", "audio", "pts", "freeze"}
         sharp_alone = 0
         for c in clusters:

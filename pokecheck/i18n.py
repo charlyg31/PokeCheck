@@ -58,7 +58,7 @@ LEVEL_WORDS = {"bonne": "good", "moyenne": "fair", "faible": "poor"}
 SIGNALS = {"saut de webcam": "webcam jump", "changement brusque du jeu": "sudden game change",
            "déplacement de l'overlay": "overlay movement", "coupure audio": "audio cut",
            "images manquantes": "missing frames", "changement de netteté/encodage": "sharpness/encoding change",
-           "image figée": "frozen picture"}
+           "image figée": "frozen picture", "saut de volume": "volume jump"}
 
 
 def _names(s: str) -> str:
@@ -542,6 +542,10 @@ R("YouTube n'a fourni qu'une basse résolution : yt-dlp a besoin d'un moteur Jav
   "YouTube only provided a low resolution: yt-dlp needs a JavaScript engine to get the HD formats. Install Deno "
   "(curl -fsSL https://deno.land/install.sh | sh, then add ~/.deno/bin to the PATH) and update yt-dlp (pip install "
   "-U \"yt-dlp[default]\").")
+R("La vidéo n'existe pas en meilleure qualité sur {x} (souvent le cas des anciennes VOD) : le texte du jeu peut être "
+  "plus difficile à lire.",
+  "The video isn't available in better quality on {x} (often the case for old VODs): the game text may be harder "
+  "to read.")
 R("Beaucoup d'images dupliquées", "Many duplicated frames")
 R("{p} % des images sont identiques à la précédente : la source tournait à un nombre d'images par seconde plus faible "
   "que la vidéo. Seuls les gels de plus de 3 s sont retenus.",
