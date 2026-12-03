@@ -108,7 +108,8 @@ def analyze_one(run: dict, out_dir: str, history_cache: dict, max_height: int = 
     from .core.pipeline import analyze_full
     result = {"run": run, "status": "ok", "analyzed_at": datetime.now().isoformat(timespec="seconds"),
               "pokecheck_version": __version__}
-    temp = tempfile.mkdtemp(prefix="pokecheck_")
+    from .core.tempdirs import make
+    temp = make()
     try:
         log(f"  téléchargement : {run['video']}")
         path = download_video(run["video"], temp, max_height=max_height)
@@ -245,6 +246,9 @@ def run_parallel(jobs: list, instances: int):
                 msg = f"{rid} {status} en {fmt_time(dt)}"
             except Exception as e:
                 status, msg = "erreur", f"instance arrêtée : {e}"
+            if status != "ok" or done % 10 == 0:
+                from .core.tempdirs import cleanup
+                cleanup(log=log)           # une instance tuée laisse sa vidéo derrière elle
             el = time.time() - t0
             log(f"[{done}/{len(jobs)}] {msg} — reste environ {fmt_time(el / done * (len(jobs) - done))}")
             blocked = blocked + 1 if status == "bloqué" else 0
@@ -298,6 +302,8 @@ def main(argv=None):
         ap.error("choisis --tout, --nouvelles ou --diagnostic")
 
     os.environ["POKECHECK_DL_GAP"] = str(max(0.0, a.pause_telechargements))
+    from .core.tempdirs import cleanup
+    cleanup(log=log)                       # restes d'analyses plantées ou arrêtées de force
     if a.cookies:
         os.environ["POKECHECK_COOKIES"] = os.path.abspath(a.cookies) if os.path.isfile(a.cookies) else a.cookies
     if a.diagnostic:

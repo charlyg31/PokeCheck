@@ -29,6 +29,8 @@ télécharge la vidéo (720p par défaut) dans un dossier temporaire, cadre l'é
 l'analyse (vidéo, audio, écran du jeu, combats, DV, RNG, critiques, passages copiés, historique du runner),
 écrit `pokecheck_resultats/resultats/<id>.json`, puis supprime la vidéo. On peut l'arrêter et le relancer :
 `--nouvelles` reprend où il s'était arrêté (`--reessayer` refait les runs en erreur).
+Les dossiers temporaires laissés par une analyse plantée ou arrêtée de force (redémarrage, instance tuée) sont
+supprimés automatiquement au lancement du batch et au fil des analyses.
 
 Quand une version corrige des fausses alertes, les runs analysées avant qui ont des moments à voir apparaissent
 « Analyse à refaire » sur le site, sans leurs alertes. `--refaire-alertes` (avec `--nouvelles`) refait seulement

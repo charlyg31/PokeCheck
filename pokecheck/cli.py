@@ -113,7 +113,8 @@ def main(argv=None):
     path = a.source
     if a.source.startswith("http"):
         from .core.download import download_video
-        temp = tempfile.mkdtemp(prefix="pokecheck_")
+        from .core.tempdirs import make
+        temp = make()
         print("Téléchargement de la vidéo…")
         from .core.download import YouTubeBlocked, BOT_HELP
         try:
@@ -211,6 +212,9 @@ def main(argv=None):
         if temp and not a.keep_video:
             shutil.rmtree(temp, ignore_errors=True)
             print("Vidéo temporaire supprimée.")
+        elif temp:
+            from .core.tempdirs import keep
+            keep(temp)
     return 0
 
 

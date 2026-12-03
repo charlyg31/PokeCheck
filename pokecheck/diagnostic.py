@@ -57,7 +57,8 @@ def diagnose(key: str, dossier: str, max_height: int = 1080, log=print) -> str:
     from .core.framing import find_game_rect
     from .core.gbscreen import box_alignment, readability
     run = _find_run(key, dossier)
-    temp = tempfile.mkdtemp(prefix="pokecheck_diag_")
+    from .core.tempdirs import make
+    temp = make("pokecheck_diag_")
     out = os.path.join(dossier, f"diagnostic_{run['id']}.zip")
     try:
         if run.get("local"):

@@ -328,7 +328,8 @@ class VideoTab(QWidget):
                                        "fermes PokeCheck :")
         if not ok or not url.strip():
             return
-        folder = tempfile.mkdtemp(prefix="pokecheck_")
+        from ..core.tempdirs import make
+        folder = make()
 
         def done(path):
             self.open_video(path, temp_dir=folder)
