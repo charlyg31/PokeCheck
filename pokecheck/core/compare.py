@@ -271,6 +271,21 @@ def classify_reuse(segs: list, path_a=None, rect_a=None, path_b=None, rect_b=Non
     return out
 
 
+def early_route(segs: list, run_start: float) -> list:
+    """Route 1 parcourue deux fois vers le nord au début de toute run (après le combat contre le rival, puis après le
+    colis du Prof. Chen) : même chemin, même vitesse de marche, donc des images identiques sans aucun montage.
+    Copie de moins de 40 s, les deux passages dans les 9 premières minutes de la run, 1 à 5 minutes d'écart."""
+    out = []
+    for f in segs:
+        a0, a1, b0 = f[0], f[1], f[2]
+        kind = f[5] if len(f) > 5 else "copy"
+        if (kind == "copy" and a1 - a0 < 40 and 60 <= b0 - a0 <= 300
+                and 0 <= a0 - run_start and b0 - run_start <= 540):
+            f = tuple(f[:5]) + ("early_route",)
+        out.append(f)
+    return out
+
+
 def reuse_findings(segs: list, other_name: str, same: bool) -> list:
     F = []
     routines = [f for f in segs if len(f) > 5 and f[5] == "routine"]
@@ -291,6 +306,12 @@ def reuse_findings(segs: list, other_name: str, same: bool) -> list:
             F.append(Finding("vidéo", "reuse_outside", 0, "Séquence identique à un passage hors de la run",
                              f"{dur:.0f} s de jeu identiques image par image {where}, dont l'un est hors de la "
                              "run (essai avant, rediffusion après) : sans effet sur le résultat.", a0, a1))
+            continue
+        if len(f) > 5 and f[5] == "early_route":
+            F.append(Finding("vidéo", "reuse_early_route", 0, "Même chemin parcouru deux fois (Route 1)",
+                             f"{dur:.0f} s de jeu identiques image par image {where}, au début de la run : la Route 1 "
+                             "est remontée deux fois vers Jadielle (après le rival, puis après le colis du Prof. Chen), "
+                             "au même pas, ce qui donne les mêmes images sans montage.", a0, a1))
             continue
         if len(f) > 5 and f[5] == "replay":
             F.append(Finding("vidéo", "reuse_replay", 1, "Séquence fixe du jeu rejouée à l'identique",

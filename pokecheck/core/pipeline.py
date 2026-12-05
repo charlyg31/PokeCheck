@@ -188,6 +188,9 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
         if win:
             segs = [tuple(f[:5]) + ("outside",) if not (win.contains(f[0]) and win.contains(f[2])) else f
                     for f in segs]
+        from .compare import early_route
+        from .run_window import BEFORE
+        segs = early_route(segs, (win.start + BEFORE) if win else 0.0)
         findings += reuse_findings(segs, "", True)
     from .run_window import outside_run, video_edges
     if win:

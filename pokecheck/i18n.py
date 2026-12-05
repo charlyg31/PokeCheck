@@ -276,6 +276,16 @@ R("Le timer prend du retard", "The timer falls behind")
 R("Entre {a} et {b}, le timer avance de {j} s de moins que la vidéo : passage dupliqué, ralenti, ou timer en pause.",
   "Between {a} and {b}, the timer advances {j} s less than the video: duplicated passage, slow motion, or paused "
   "timer.")
+R("Sauts du timer dus à un chiffre mal lu", "Timer jumps caused by a misread digit")
+R("{n} saut(s) du timer ignoré(s) ({x} s) : un chiffre mal lu (minutes, dizaines de minutes, dixièmes…) et non une "
+  "coupure. Les sauts d'une valeur de chiffre exacte ou qui reviennent en arrière juste après ne sont pas comptés.",
+  "{n} timer jump(s) ignored ({x} s): a misread digit (minutes, tens of minutes, tenths…), not a cut. Jumps worth "
+  "exactly one digit value, or that go back right after, are not counted.")
+R("Temps final différent du temps annoncé (lecture douteuse)", "Final time differs from the claimed time (doubtful reading)")
+R("Le timer affiche {a} à la fin, le temps annoncé est {b}, mais des chiffres du timer ont été mal lus sur cette "
+  "vidéo : à vérifier à l'œil.",
+  "The timer shows {a} at the end, the claimed time is {b}, but some timer digits were misread on this video: "
+  "check it by eye.")
 R("Le timer s'arrête pendant la run", "The timer stops during the run")
 R("Zone du timer immobile à : {x}. Normal si le timer a été mis en pause, sinon à vérifier.",
   "Timer area still at: {x}. Normal if the timer was paused, otherwise worth checking.")
@@ -305,6 +315,11 @@ R("{d} s de jeu identiques image par image {w}, mais le timer et la webcam ne so
   "{d} s of gameplay identical frame by frame {w}, but the timer and webcam differ between the two places: the game "
   "replayed the same sequence (start after a reset, same setup, cutscene), the video wasn't pasted as is. Only case "
   "worth checking: a game pasted alone into the layout.", w=_WHERE)
+R("Même chemin parcouru deux fois (Route 1)", "Same path walked twice (Route 1)")
+R("{d} s de jeu identiques image par image {w}, au début de la run : la Route 1 est remontée deux fois vers Jadielle "
+  "(après le rival, puis après le colis du Prof. Chen), au même pas, ce qui donne les mêmes images sans montage.",
+  "{d} s of gameplay identical frame by frame {w}, early in the run: Route 1 is walked north to Viridian twice (after "
+  "the rival, then after Oak's parcel) at the same pace, which gives the same frames without any editing.", w=_WHERE)
 
 # ---- RNG
 R("Suivi du DSum (état du RNG)", "DSum tracking (RNG state)")

@@ -44,6 +44,16 @@ def match_species(text: str) -> Optional[str]:
     return best if bscore >= 0.6 else None
 
 
+# combats « sauvages » scénarisés, affichés comme une rencontre : la démonstration du vieil homme de Jadielle
+# (Aspicot niv. 5 en Rouge/Bleu, Rattata niv. 5 en Jaune) et le Pikachu attrapé par le Prof. Chen en Jaune
+SCRIPTED = {
+    "red": {("WEEDLE", 5): "démonstration du vieil homme (Jadielle)"},
+    "blue": {("WEEDLE", 5): "démonstration du vieil homme (Jadielle)"},
+    "yellow": {("RATTATA", 5): "démonstration du vieil homme (Jadielle)",
+               ("PIKACHU", 5): "Pikachu du Prof. Chen (Bourg Palette)"},
+}
+
+
 def all_wild_levels(versions) -> dict:
     """{(espèce, niveau): [lieux]} pour les versions données (herbes, eau, pêche, fixes)."""
     d = g.data()
@@ -57,6 +67,9 @@ def all_wild_levels(versions) -> dict:
             out.setdefault((s, lv), set()).add("pêche")
     for lv, s in d["static"]:
         out.setdefault((s, lv), set()).add("combat fixe")
+    for v in versions:
+        for (s, lv), place in SCRIPTED.get(v, {}).items():
+            out.setdefault((s, lv), set()).add(place)
     return out
 
 

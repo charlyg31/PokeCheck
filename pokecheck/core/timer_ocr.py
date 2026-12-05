@@ -274,6 +274,39 @@ def read_timer(path: str, rect, model: TimerModel, every_s: float = 0.5, progres
     return out
 
 
+PLACES = (10.0, 60.0, 600.0, 3600.0)          # valeur d'un chiffre du timer : dizaines de s, minutes, dizaines de min, heures
+
+
+def digit_jump(jump: float, tol: float = 0.15) -> bool:
+    """Saut d'exactement k fois la valeur d'un chiffre (300.00 s = 5 minutes, 600 s…) : un chiffre mal lu, une coupure
+    réelle ne tombe pas pile sur ces valeurs."""
+    a = abs(jump)
+    return any(p - tol <= a <= 9 * p + tol and abs(a - round(a / p) * p) < tol for p in PLACES)
+
+
+def split_misreads(events: list, off=None):
+    """Sépare les vrais sauts du timer des chiffres mal lus : saut d'une valeur de chiffre exacte, saut annulé par
+    le saut suivant (aller-retour), ou petits sauts (< 1 s) alors que le décalage timer - vidéo revient à sa valeur de
+    départ à la fin (rien n'a été retiré au total). Renvoie (vrais, mal lus)."""
+    bad = set()
+    for k, (_, _, j) in enumerate(events):
+        if digit_jump(j):
+            bad.add(k)
+    for k in range(len(events) - 1):
+        (_, a1, j1), (b0, _, j2) = events[k], events[k + 1]
+        if k in bad or k + 1 in bad:
+            continue
+        if abs(j1 + j2) < 0.15 and b0 - a1 < 600:
+            bad.update((k, k + 1))
+    if off is not None and len(off) >= 20:
+        n = max(5, len(off) // 10)
+        net = float(np.median(off[-n:]) - np.median(off[:n]))
+        kept = [e for k, e in enumerate(events) if k not in bad]
+        if kept and abs(net) < 0.2 and all(abs(j) < 1 for _, _, j in kept):
+            bad.update(range(len(events)))
+    return [e for k, e in enumerate(events) if k not in bad], [e for k, e in enumerate(events) if k in bad]
+
+
 def analyze_readings(readings: list, every_s: float = 0.5, claimed: float = 0.0) -> list:
     F = []
     if len(readings) < 10:
@@ -303,6 +336,7 @@ def analyze_readings(readings: list, every_s: float = 0.5, claimed: float = 0.0)
 
     W = 5
     i = W
+    events = []                                  # (t0, t1, saut)
     while i <= len(off) - W:
         ok_b, mb = stable(off[i - W:i])
         ok_a, ma = stable(off[i:i + W])
@@ -314,19 +348,28 @@ def analyze_readings(readings: list, every_s: float = 0.5, claimed: float = 0.0)
                 if abs(off[jj] - ma) < 0.15:
                     j = jj
                     break
-            t0, t1 = float(t[max(0, j - 1)]), float(t[j])
-            if jump > 0:
-                F.append(Finding("timer", "ocr_jump", 3 if jump > 0.6 else 2, "Le timer saute en avant",
-                                 f"Entre {fmt_time(t0)} et {fmt_time(t1)}, le timer avance de {jump:.2f} s de "
-                                 "plus que la vidéo (lecture automatique) : un morceau de vidéo a été retiré "
-                                 "à cet endroit.", t0, t1))
-            else:
-                F.append(Finding("timer", "ocr_back", 2, "Le timer prend du retard",
-                                 f"Entre {fmt_time(t0)} et {fmt_time(t1)}, le timer avance de {-jump:.2f} s de "
-                                 "moins que la vidéo : passage dupliqué, ralenti, ou timer en pause.", t0, t1))
+            events.append((float(t[max(0, j - 1)]), float(t[j]), jump))
             i = j + W
             continue
         i += 1
+    events, misread = split_misreads(events, off)
+    for t0, t1, jump in events:
+        if jump > 0:
+            F.append(Finding("timer", "ocr_jump", 3 if jump > 0.6 else 2, "Le timer saute en avant",
+                             f"Entre {fmt_time(t0)} et {fmt_time(t1)}, le timer avance de {jump:.2f} s de "
+                             "plus que la vidéo (lecture automatique) : un morceau de vidéo a été retiré "
+                             "à cet endroit.", t0, t1))
+        else:
+            F.append(Finding("timer", "ocr_back", 2, "Le timer prend du retard",
+                             f"Entre {fmt_time(t0)} et {fmt_time(t1)}, le timer avance de {-jump:.2f} s de "
+                             "moins que la vidéo : passage dupliqué, ralenti, ou timer en pause.", t0, t1))
+    if misread:
+        sizes = sorted({f"{abs(j):.2f}".rstrip("0").rstrip(".") for _, _, j in misread})
+        F.append(Finding("timer", "ocr_misread", 0, "Sauts du timer dus à un chiffre mal lu",
+                         f"{len(misread)} saut(s) du timer ignoré(s) ({', '.join(sizes[:6])} s) : un chiffre mal lu "
+                         "(minutes, dizaines de minutes, dixièmes…) et non une coupure. Les sauts d'une valeur de "
+                         "chiffre exacte ou qui reviennent en arrière juste après ne sont pas comptés.",
+                         misread[0][0]))
     final = float(np.max(v_f))
     F.append(Finding("timer", "ocr_summary", 0, "Lecture automatique du timer",
                      f"{len(readings)} lectures fiables. Temps final lu : {fmt_time(final)}."
@@ -338,6 +381,10 @@ def analyze_readings(readings: list, every_s: float = 0.5, claimed: float = 0.0)
             F.append(Finding("timer", "ocr_claimed", 1, "Petit écart avec le temps annoncé",
                              f"Le timer affiche {fmt_time(final)} à la fin, le temps annoncé est {fmt_time(claimed)} "
                              f"({diff:.2f} s d'écart) : souvent un retiming par les modérateurs."))
+        elif misread:
+            F.append(Finding("timer", "ocr_claimed", 1, "Temps final différent du temps annoncé (lecture douteuse)",
+                             f"Le timer affiche {fmt_time(final)} à la fin, le temps annoncé est {fmt_time(claimed)}, "
+                             "mais des chiffres du timer ont été mal lus sur cette vidéo : à vérifier à l'œil."))
         else:
             F.append(Finding("timer", "ocr_claimed", 2, "Temps final différent du temps annoncé",
                              f"Le timer affiche {fmt_time(final)} à la fin, le temps annoncé est {fmt_time(claimed)}."))
