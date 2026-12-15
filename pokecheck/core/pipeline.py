@@ -192,7 +192,15 @@ def analyze_full(path: str, versions=("red", "blue"), regions: Optional[Regions]
         from .run_window import BEFORE
         segs = early_route(segs, (win.start + BEFORE) if win else 0.0)
         findings += reuse_findings(segs, "", True)
-    from .run_window import outside_run, video_edges
+    from .run_window import RunWindow, outside_run, video_edges
+    # fin de la run = arrêt du timer sur le temps final (Panthéon, générique, fin de stream ensuite)
+    t_stop = next((f.time_s for f in findings if f.kind == "ocr_summary" and f.time_s is not None), None)
+    if t_stop is not None:
+        if win:
+            win.end = min(win.end, t_stop + 3)
+            out["run_window"]["end"] = win.end
+        else:
+            win = RunWindow(0.0, t_stop + 3)
     if win:
         outside_run(findings, win)
     video_edges(findings, res.duration)

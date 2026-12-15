@@ -304,7 +304,40 @@ def split_misreads(events: list, off=None):
         kept = [e for k, e in enumerate(events) if k not in bad]
         if kept and abs(net) < 0.2 and all(abs(j) < 1 for _, _, j in kept):
             bad.update(range(len(events)))
+        # les vrais sauts s'additionnent : leur somme vaut l'écart total timer - vidéo entre le début et la fin.
+        # De grands sauts (31 min, 85 min…) qui dépassent cet écart sont des lectures fausses restées un moment.
+        kept = sorted((k for k in range(len(events)) if k not in bad), key=lambda k: -abs(events[k][2]))
+        total = sum(events[k][2] for k in kept)
+        for k in kept:
+            if total - net <= 30:
+                break
+            if events[k][2] > 60:
+                bad.add(k)
+                total -= events[k][2]
     return [e for k, e in enumerate(events) if k not in bad], [e for k, e in enumerate(events) if k in bad]
+
+
+def final_time(t, v, claimed: float = 0.0) -> float:
+    """Temps final affiché : fin de chaque passage où le timer tourne avec un décalage régulier par rapport à la
+    vidéo (20 lectures ou plus), et valeurs figées longtemps (timer arrêté). Le plus proche du temps annoncé est gardé
+    (le maximum sans temps annoncé) : une seule lecture fausse (« 20:02:27 » pour « 2:00:22 ») ne compte plus."""
+    v = np.asarray(v, float)
+    t = np.asarray(t, float)
+    off = v - t
+    cands = []
+    start = 0
+    for i in range(1, len(v) + 1):
+        if i == len(v) or abs(off[i] - np.median(off[max(start, i - 9):i])) > 1.0:
+            if i - start >= 20:
+                cands.append(float(np.median(v[max(start, i - 5):i])))
+            start = i
+    vals, counts = np.unique(np.round(v, 2), return_counts=True)
+    cands += [float(x) for x in vals[counts >= 20]]
+    if not cands:
+        return float(np.max(v))
+    if claimed:
+        return min(cands, key=lambda x: abs(x - claimed))
+    return max(cands)
 
 
 def analyze_readings(readings: list, every_s: float = 0.5, claimed: float = 0.0) -> list:
@@ -370,11 +403,17 @@ def analyze_readings(readings: list, every_s: float = 0.5, claimed: float = 0.0)
                          "(minutes, dizaines de minutes, dixièmes…) et non une coupure. Les sauts d'une valeur de "
                          "chiffre exacte ou qui reviennent en arrière juste après ne sont pas comptés.",
                          misread[0][0]))
-    final = float(np.max(v_f))
+    final = final_time(t, v, claimed)
+    # instant où le timer s'arrête sur le temps final (seulement s'il colle au temps annoncé) : la run finit là
+    t_stop = None
+    if not claimed or abs(final - claimed) <= 10:
+        hit = np.where(np.abs(v - final) < 0.06)[0]
+        if len(hit):
+            t_stop = float(t[hit[0]])
     F.append(Finding("timer", "ocr_summary", 0, "Lecture automatique du timer",
                      f"{len(readings)} lectures fiables. Temps final lu : {fmt_time(final)}."
                      + (" Le chiffre des heures n'était pas dans la zone lue : il a été déduit de la durée "
-                        "de la vidéo." if hours_added else "")))
+                        "de la vidéo." if hours_added else ""), t_stop))
     if claimed and abs(final - claimed) > 1.0:
         diff = abs(final - claimed)
         if diff <= 10:
