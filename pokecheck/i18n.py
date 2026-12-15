@@ -588,6 +588,11 @@ R("{n} changement(s) de qualité d'image des zones fixes sans autre indice. Souv
 R("Petites pertes d'images", "Small frame losses")
 R("{n} images perdues au total en petits morceaux (souvent dû au stream/encodage).",
   "{n} frames lost in total, in small pieces (often due to the stream/encoding).")
+R("La zone webcam est une image fixe", "The webcam area is a still image")
+R("La zone prise pour la webcam ne bouge presque jamais, même quand le jeu bouge : c'est une image du layout. Elle ne "
+  "sert pas à vérifier les gels.",
+  "The area taken for the webcam almost never moves, even when the game moves: it is a picture in the layout. It is "
+  "not used to check freezes.")
 R("Image totalement figée", "Completely frozen picture")
 R("L'image entière, timer et webcam compris, ne bouge plus pendant {d} s alors que le timer devrait tourner. Sur une "
   "diffusion, c'est presque toujours le stream qui a perdu des images ; un gel peut aussi masquer un raccord : regarde "

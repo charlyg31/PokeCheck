@@ -469,11 +469,21 @@ class VideoAnalyzer:
                                  "(souvent dû au stream/encodage)."))
 
         # --- images dupliquées / gelées ------------------------------------
-        live = has["webcam"] or has["timer"]   # sans webcam ni timer, un écran fixe est normal
+        # une « webcam » qui ne bouge presque jamais quand le jeu bouge est une image fixe du layout (dessin,
+        # photo) : elle ne prouve pas que la diffusion tourne, un écran de jeu fixe n'est alors pas un gel
+        cam_live = has["webcam"]
+        if cam_live:
+            moving = m["full"] >= 0.15
+            if moving.sum() >= 50 and float((m["webcam"][moving] >= 0.3).mean()) < 0.05:
+                cam_live = False
+                F.append(Finding("vidéo", "webcam_static", 0, "La zone webcam est une image fixe",
+                                 "La zone prise pour la webcam ne bouge presque jamais, même quand le jeu bouge : "
+                                 "c'est une image du layout. Elle ne sert pas à vérifier les gels."))
+        live = cam_live or has["timer"]        # sans webcam ni timer, un écran fixe est normal
         dup = m["full"] < 0.15
         if has["timer"]:
             dup &= m["timer"] < 0.05           # un timer qui tourne n'est pas figé
-        if has["webcam"]:
+        if cam_live:
             dup &= m["webcam"] < 0.3
         dup[0] = False
         dup_rate = float(dup.mean())
