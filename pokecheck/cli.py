@@ -106,6 +106,8 @@ def main(argv=None):
     ap.add_argument("--no-screen", action="store_true", help="ne pas lire l'écran du jeu")
     ap.add_argument("--no-reuse", action="store_true", help="ne pas chercher de passages copiés-collés")
     ap.add_argument("--keep-video", action="store_true", help="garder la vidéo téléchargée")
+    ap.add_argument("--reference", help="dossier des résultats du batch (pokecheck_resultats/resultats) : compare les "
+                                        "stats du Pokémon principal avec celles de toutes les autres runs")
     a = ap.parse_args(argv)
 
     os.makedirs(a.out, exist_ok=True)
@@ -156,6 +158,10 @@ def main(argv=None):
         if ss:
             print(f"Écran de jeu : x{ss.get('scale')} pixel vidéo par pixel Game Boy, texte lu dans "
                   f"{ss.get('text_frames', 0) * 100:.0f} % des images" + ("" if ss.get("ok") else f" -> {ss.get('reason')}"))
+        if a.reference:
+            from .batch import add_stat_check
+            add_stat_check(out, a.reference, {"version": "yellow" if a.version == "y" else "redblue",
+                                              "time": claimed or 0})
         from .core.models import Finding
         findings = [Finding(**{k: v for k, v in f.items() if k != "severity_label"}) for f in out["findings"]]
         meta = {"Vidéo": a.source, "Durée de la vidéo": fmt_time(out["duration"]),

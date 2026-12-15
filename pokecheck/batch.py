@@ -12,6 +12,7 @@ On peut arrêter (Ctrl+C) et relancer : avec --nouvelles, il reprend où il s'é
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import shutil
@@ -103,6 +104,50 @@ def discover_runs(client: SrcClient, scope: str = "classement", game_filter: str
     return selected
 
 
+def add_stat_check(analysis: dict, res_dir: str, run: dict):
+    """Stats du Pokémon principal comparées à celles de toutes les autres runs de la même version (core/stat_ref)."""
+    try:
+        from .core.models import Finding
+        from .core.report import suspicion_score
+        from .core.stat_ref import stat_findings
+        extra = stat_findings(analysis.get("timeline"), res_dir, run.get("version") or "", run.get("id") or "",
+                              float(run.get("time") or 0))
+        if not extra:
+            return
+        analysis["findings"] += [f.to_dict() for f in extra]
+        F = [Finding(**{k: v for k, v in f.items() if k != "severity_label"}) for f in analysis["findings"]]
+        analysis["score"], analysis["label"] = suspicion_score(F)
+    except Exception as e:
+        log(f"  comparaison des stats avec les autres runs impossible : {e}")
+
+
+STAT_CHECK = 1        # version de la comparaison des stats : les résultats plus anciens sont revus au lancement
+
+
+def recheck_stats(res_dir: str):
+    """Comparaison des stats avec les autres runs appliquée aux résultats déjà enregistrés (sans retélécharger)."""
+    n = 0
+    for p in sorted(glob.glob(os.path.join(res_dir, "*.json"))):
+        try:
+            d = json.load(open(p, encoding="utf-8"))
+        except Exception:
+            continue
+        an = d.get("analysis")
+        if d.get("status") != "ok" or not an or an.get("stat_check", 0) >= STAT_CHECK:
+            continue
+        before = len(an.get("findings", []))
+        an["findings"] = [f for f in an.get("findings", []) if f.get("kind") != "stats_vs_runs"]
+        add_stat_check(an, res_dir, d.get("run") or {})
+        an["stat_check"] = STAT_CHECK
+        n += len(an["findings"]) > before
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        os.replace(tmp, p)
+    if n:
+        log(f"Stats comparées aux autres runs : {n} run(s) avec un Pokémon principal différent.")
+
+
 def analyze_one(run: dict, out_dir: str, history_cache: dict, max_height: int = 1080) -> dict:
     from .core.download import download_video
     from .core.pipeline import analyze_full
@@ -149,6 +194,8 @@ def analyze_one(run: dict, out_dir: str, history_cache: dict, max_height: int = 
                 ("La vidéo n'existe pas en meilleure qualité sur " + ("Twitch" if "twitch." in (run.get("video") or "") else "ce site") +
                  " (souvent le cas des anciennes VOD) : le texte du jeu peut être plus difficile à lire."),
                 "time_s": None, "end_s": None})
+        add_stat_check(result["analysis"], os.path.join(out_dir, "resultats"), run)
+        result["analysis"]["stat_check"] = STAT_CHECK
     except YouTubeBlocked as e:
         # pas la faute de la vidéo : YouTube bloque le serveur ; la run sera refaite au prochain lancement
         result["status"] = "bloqué"
@@ -321,6 +368,7 @@ def main(argv=None):
         return code
     res_dir = os.path.join(a.dossier, "resultats")
     os.makedirs(res_dir, exist_ok=True)
+    recheck_stats(res_dir)
     client = SrcClient()
     log("Récupération des runs sur speedrun.com…")
     runs = discover_runs(client, a.portee, a.jeu, a.categorie, a.hacks)

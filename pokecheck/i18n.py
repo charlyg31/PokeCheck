@@ -321,6 +321,16 @@ R("{d} s de jeu identiques image par image {w}, au début de la run : la Route 1
   "{d} s of gameplay identical frame by frame {w}, early in the run: Route 1 is walked north to Viridian twice (after "
   "the rival, then after Oak's parcel) at the same pace, which gives the same frames without any editing.", w=_WHERE)
 
+_ROWS = lambda s: re.sub(r"\((\d+) % de (\d+) runs\)", r"(\1 % of \2 runs)",
+                         s.replace("niveau ", "level ").replace(" au lieu de ", " instead of "))
+R("Pokémon principal plus faible que dans toutes les autres runs", "Main Pokémon weaker than in all the other runs")
+R("Stats lues au level up (Attaque/Défense/Spécial/Vitesse) : {r}. Les runs de cette version ont presque toutes "
+  "exactement les mêmes stats à ces niveaux (même Pokémon attrapé avec la même manip, donc mêmes DV) ; celle-ci ne "
+  "les a à aucun niveau. Manip ratée, autre version du jeu, ou vidéo faite à partir d'une autre partie : à vérifier.",
+  "Stats read at level up (Attack/Defense/Special/Speed): {r}. Runs of this version almost all have exactly the same "
+  "stats at these levels (same Pokémon caught with the same manip, so same DVs); this one never has them. Failed "
+  "manip, another version of the game, or a video made from another playthrough: to be checked.", r=_ROWS)
+
 # ---- RNG
 R("Suivi du DSum (état du RNG)", "DSum tracking (RNG state)")
 R("{n} rencontres datées à la frame. Dérives estimées : {a} / frame en exploration, {b} / frame en combat (théorie : "

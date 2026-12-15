@@ -32,6 +32,12 @@ l'analyse (vidéo, audio, écran du jeu, combats, DV, RNG, critiques, passages c
 Les dossiers temporaires laissés par une analyse plantée ou arrêtée de force (redémarrage, instance tuée) sont
 supprimés automatiquement au lancement du batch et à la fin de chaque analyse.
 
+Les stats du Pokémon principal relevées au level up sont comparées à celles de toutes les autres runs de la même
+version déjà analysées : en Rouge/Bleu, tout le monde a exactement les mêmes (manip du Nidoran). Une run nettement plus
+faible à plusieurs niveaux, sans jamais retomber sur les stats habituelles, est signalée (« à voir » si le temps annoncé
+est de haut niveau, simple information pour une run lente). Les résultats déjà enregistrés sont revus au lancement du
+batch, sans retélécharger la vidéo ; `analyse_video.py` / `--reference` fait la même chose pour une vidéo isolée.
+
 Quand une version corrige des fausses alertes, les runs analysées avant qui ont des moments à voir apparaissent
 « Analyse à refaire » sur le site, sans leurs alertes. `--refaire-alertes` (avec `--nouvelles`) refait seulement
 celles-là :
