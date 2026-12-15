@@ -331,6 +331,8 @@ def main(argv=None):
     ap.add_argument("--hauteur", type=int, default=1080, help="résolution de téléchargement (défaut 1080)")
     ap.add_argument("--cookies", help="cookies YouTube : fichier cookies.txt exporté d'un navigateur connecté, ou nom "
                                       "du navigateur sur cette machine (firefox, chrome) ; contourne « not a bot »")
+    ap.add_argument("--compte", help="compte YouTube connecté : fichier de cookies d'un compte secondaire (défaut : "
+                                     "compte_youtube.txt dans --dossier), utilisé seulement quand YouTube bloque")
     ap.add_argument("--pause-telechargements", type=float, default=20, metavar="S",
                     help="pause entre deux téléchargements YouTube, en secondes (défaut 20) ; un seul téléchargement "
                          "à la fois quel que soit le nombre d'instances")
@@ -351,6 +353,10 @@ def main(argv=None):
     from .core.tempdirs import cleanup
     _W["debut"] = time.time()
     cleanup(log=log, before=_W["debut"])   # restes d'analyses plantées ou arrêtées de force
+    acc = a.compte or os.path.join(a.dossier, "compte_youtube.txt")
+    if os.path.isfile(acc):
+        os.environ["POKECHECK_ACCOUNT"] = os.path.abspath(acc)
+        log("Compte YouTube connecté (utilisé seulement si YouTube bloque sans compte).")
     if a.cookies:
         os.environ["POKECHECK_COOKIES"] = os.path.abspath(a.cookies) if os.path.isfile(a.cookies) else a.cookies
     if a.diagnostic:

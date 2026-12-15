@@ -83,17 +83,21 @@ docker run --name bgutil-provider -d --restart unless-stopped -p 4416:4416 --ini
 yt-dlp trouve le fournisseur tout seul. Ne donne pas `--cookies` en même temps : jetons et cookies d'un autre
 navigateur se contredisent. yt-dlp a aussi besoin de Deno pour YouTube (`curl -fsSL https://deno.land/install.sh | sh`, puis `~/.deno/bin` dans le PATH).
 
-**Avec des cookies** (si le blocage continue) : les cookies d'un compte connecté débloquent, mais YouTube les
-renouvelle et ils expirent au bout de quelques semaines, ou plus tôt si le compte reste ouvert dans le navigateur.
-Utilise un **compte Google secondaire**, jamais ton compte principal (un compte qui télécharge beaucoup peut être
-limité) :
-1. dans une fenêtre de navigation privée, connecte-toi à YouTube avec ce compte, exporte les cookies au format
-   Netscape (extension « Get cookies.txt LOCALLY ») dans `cookies.txt`, puis ferme la fenêtre sans te déconnecter ;
-2. copie le fichier sur le serveur et relance avec `--cookies cookies.txt` :
-```
-./lancer.sh --batch --nouvelles --instances 14 --cookies cookies.txt --site
-```
-Le fichier `cookies.txt` n'est jamais modifié : chaque téléchargement travaille sur sa propre copie.
+**Connecter un compte YouTube** (si le blocage continue) : le bot garde les jetons PO et ne se sert du compte
+que pour les vidéos que YouTube refuse sans compte, pour l'exposer le moins possible. Utilise un **compte Google
+secondaire**, jamais ton compte principal (un compte qui télécharge beaucoup peut être limité) :
+1. ouvre une fenêtre de navigation privée et connecte-toi à YouTube avec ce compte ;
+2. dans le même onglet, va sur `https://www.youtube.com/robots.txt` ;
+3. exporte les cookies de youtube.com au format Netscape (extension « Get cookies.txt LOCALLY ») dans un fichier
+   `compte_youtube.txt` ;
+4. ferme la fenêtre privée **sans te déconnecter** : les cookies ne sont alors plus jamais renouvelés par le
+   navigateur et restent valables bien plus longtemps ;
+5. dépose `compte_youtube.txt` dans le dossier des résultats (`pokecheck_resultats/`, à côté de `resultats/`), ou
+   donne son chemin avec `--compte`. Rien d'autre à changer : le batch le trouve au lancement suivant.
+
+Le fichier n'est jamais modifié (chaque téléchargement travaille sur sa propre copie). `compte_youtube.etat`, à côté,
+donne le résultat du dernier essai avec le compte : « ok », ou « refusé » quand les cookies ont expiré ; il suffit
+alors de refaire les étapes 1 à 5. `--cookies` existe toujours pour forcer des cookies sur tous les téléchargements.
 
 Le site (`pokecheck_resultats/site/index.html`) est statique : il se met sur n'importe quel hébergement
 (GitHub Pages, serveur web…). Aux couleurs de la Game Boy : un onglet par catégorie, le classement trié par

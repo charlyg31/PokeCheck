@@ -20,8 +20,9 @@ def is_blocked(res: dict) -> bool:
 
 BOT_HELP = ("YouTube bloque les téléchargements depuis ce serveur (« Sign in to confirm you're not a bot »). Solutions : "
             "1) installer un fournisseur de jetons PO (sans compte, voir le README : bgutil-ytdlp-pot-provider) ; "
-            "2) exporter les cookies YouTube d'un compte secondaire depuis une fenêtre privée (extension « Get "
-            "cookies.txt LOCALLY »), copier le fichier sur le serveur et lancer avec --cookies cookies.txt ; "
+            "2) connecter un compte YouTube secondaire : ses cookies exportés depuis une fenêtre privée, dans "
+            "compte_youtube.txt (voir le README, « Connecter un compte YouTube ») ; ils servent seulement quand "
+            "YouTube bloque ; "
             "3) attendre quelques heures et relancer avec --nouvelles (les runs bloquées sont refaites "
             "automatiquement).")
 
@@ -94,6 +95,40 @@ def _clean_err(e) -> str:
     return re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "").strip()
 
 
+def _fetch(yt_dlp, opts, url) -> str:
+    try:
+        with download_slot(), yt_dlp.YoutubeDL(opts) as y:
+            info = y.extract_info(url, download=True)
+            return y.prepare_filename(info)
+    except Exception as e:
+        msg = _clean_err(e)
+        low = msg.lower()
+        if ("not a bot" in low or "sign in to confirm" in low or "http error 429" in low
+                or "cookies are no longer valid" in low):
+            raise YouTubeBlocked(msg.splitlines()[0][:200]) from None
+        raise RuntimeError(msg.splitlines()[0][:300]) from None
+
+
+def account_file():
+    """Compte YouTube connecté au bot : fichier de cookies (format Netscape) donné par POKECHECK_ACCOUNT, sinon
+    compte_youtube.txt dans le dossier de travail. Voir le README, « Connecter un compte YouTube »."""
+    p = os.environ.get("POKECHECK_ACCOUNT") or "compte_youtube.txt"
+    return p if os.path.isfile(p) and os.path.getsize(p) > 0 else None
+
+
+def account_state(state: str):
+    """État du compte (dernier essai) dans compte_youtube.etat, à côté du fichier de cookies."""
+    p = account_file()
+    if not p:
+        return
+    try:
+        import time
+        with open(os.path.splitext(p)[0] + ".etat", "w", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + state + "\n")
+    except OSError:
+        pass
+
+
 def download_video(url: str, folder: str, progress=None, max_height: int = 1080, cookies: str = None):
     if os.path.isfile(url):                # fichier local : copié comme un téléchargement (supprimé après)
         import shutil
@@ -130,15 +165,24 @@ def download_video(url: str, folder: str, progress=None, max_height: int = 1080,
         else:
             opts["cookiesfrombrowser"] = (cookies,)            # « firefox », « chrome »… sur la même machine
     try:
-        with download_slot(), yt_dlp.YoutubeDL(opts) as y:
-            info = y.extract_info(url, download=True)
-            path = y.prepare_filename(info)
-    except Exception as e:
-        msg = _clean_err(e)
-        low = msg.lower()
-        if "not a bot" in low or "sign in to confirm" in low or "http error 429" in low:
-            raise YouTubeBlocked(msg.splitlines()[0][:200]) from None
-        raise RuntimeError(msg.splitlines()[0][:300]) from None
+        path = _fetch(yt_dlp, opts, url)
+    except YouTubeBlocked:
+        # compte YouTube connecté (compte_youtube.txt) : utilisé seulement quand YouTube bloque sans compte, pour
+        # l'exposer le moins possible
+        account = account_file()
+        if cookies or not account:
+            raise
+        import shutil
+        own = os.path.join(folder, ".compte.txt")
+        shutil.copyfile(account, own)
+        opts = dict(opts, cookiefile=own)
+        try:
+            path = _fetch(yt_dlp, opts, url)
+            account_state("ok")
+        except YouTubeBlocked as e:
+            account_state("refusé : " + str(e)[:150])
+            raise YouTubeBlocked(f"{e} (même avec le compte connecté : ses cookies ont sans doute expiré, "
+                                 "reconnecte-le)") from None
     base = os.path.splitext(path)[0]
     for ext in (".mp4", ".mkv", ".webm", os.path.splitext(path)[1]):
         if os.path.exists(base + ext):
