@@ -365,7 +365,9 @@ def find_game_rect(path: str, minutes: float = 8.0, progress=None, refine: bool 
         return None, 0.0
     cands = []
     votes.sort(key=lambda v: -v[0])
-    for n, acc, ims in votes[:4]:
+    # un panneau fixe (splits, cadres du layout) vote à chaque image, la vraie boîte de texte seulement quand elle
+    # est affichée : on regarde plus de zones, et c'est la ressemblance avec la vraie bordure qui tranche
+    for n, acc, ims in votes[:12]:
         if n < 2:
             continue
         fits = []
@@ -393,6 +395,7 @@ def find_game_rect(path: str, minutes: float = 8.0, progress=None, refine: bool 
     if not cands:
         return None, max(0.0, sc)
     # recalage et choix : la zone où l'on lit le plus de texte du jeu
+    cands.sort(key=lambda x: -x[1])
     uniq = []
     for r, c in cands:
         if not any(all(abs(r[i] - u[0][i]) <= 0.01 * r[2] + 1 for i in range(4)) for u in uniq):

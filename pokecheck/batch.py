@@ -21,7 +21,7 @@ import time
 import traceback
 from datetime import datetime
 
-from . import __version__, stale_alert
+from . import __version__, stale_alert, stale_partial
 from .core.history import analyze_runner, is_gen1
 from .core.models import fmt_time
 from .core.src_api import SrcClient, player_name
@@ -357,7 +357,7 @@ def main(argv=None):
                 prev = json.load(open(path, encoding="utf-8"))
             except Exception:
                 prev = {}
-            if a.refaire_alertes and stale_alert(prev):
+            if a.refaire_alertes and (stale_alert(prev) or stale_partial(prev)):
                 todo.append(r)
                 continue
             if not a.reessayer or prev.get("status") == "ok":
